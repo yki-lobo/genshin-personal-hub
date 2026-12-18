@@ -30,6 +30,7 @@ import {
   STAT_LABELS_PT,
   minAscensionForLevel,
 } from "@/lib/shared/good-key";
+import type { DirtyStateDocs, FullAccountState } from "@/lib/shared/account-state";
 import { apiFetch } from "@/lib/client/api-client";
 import {
   fileToBase64,
@@ -41,7 +42,12 @@ import { CatalogPicker } from "./CatalogPicker";
 import { GameIcon } from "./GameIcon";
 
 interface ScannerPanelProps {
-  onAccountUpdated: (next: ClientAccountPayload) => void;
+  rawState: FullAccountState;
+  canAccessAccount: boolean;
+  onPersistState: (
+    nextState: FullAccountState,
+    dirtyDocs: DirtyStateDocs
+  ) => Promise<ClientAccountPayload>;
 }
 
 interface AudioAttachment {
@@ -59,7 +65,11 @@ interface AudioAttachment {
   previewUrl: string;
 }
 
-export function ScannerPanel({ onAccountUpdated }: ScannerPanelProps) {
+export function ScannerPanel({
+  rawState,
+  canAccessAccount,
+  onPersistState,
+}: ScannerPanelProps) {
   const imgInputRef = useRef<HTMLInputElement | null>(null);
   const audioInputRef = useRef<HTMLInputElement | null>(null);
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
@@ -180,6 +190,7 @@ export function ScannerPanel({ onAccountUpdated }: ScannerPanelProps) {
                 }
               : undefined,
             notes: notes.trim() || undefined,
+            currentState: rawState,
           }),
         }
       );
@@ -247,6 +258,13 @@ export function ScannerPanel({ onAccountUpdated }: ScannerPanelProps) {
 
   async function handleConfirmAndSave() {
     if (!draft) return;
+    if (!canAccessAccount) {
+      setErrorMsg(
+        "Entre com sua conta Google antes de salvar os itens confirmados no Firestore."
+      );
+      return;
+    }
+
     setErrorMsg(null);
     setSuccessMsg(null);
     setCommitting(true);
@@ -309,6 +327,7 @@ export function ScannerPanel({ onAccountUpdated }: ScannerPanelProps) {
             key: m.resolvedKey!,
             count: m.count,
           })),
+        currentState: rawState,
       };
 
       const res = await apiFetch<{
@@ -319,13 +338,14 @@ export function ScannerPanel({ onAccountUpdated }: ScannerPanelProps) {
           artifacts: number;
           materials: number;
         };
-        account: ClientAccountPayload;
+        nextState: FullAccountState;
+        dirtyDocs: DirtyStateDocs;
       }>("/api/intake/commit", {
         method: "POST",
         body: JSON.stringify(payload),
       });
 
-      onAccountUpdated(res.account);
+      await onPersistState(res.nextState, res.dirtyDocs);
       setDraft(null);
       setSuccessMsg(
         `Salvo no Firestore após revisão HITL: ${res.committed.characters} personagem(ns), ${res.committed.weapons} arma(s), ${res.committed.artifacts} artefato(s) e ${res.committed.materials} material(is).`

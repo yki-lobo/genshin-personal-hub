@@ -1,7 +1,6 @@
 import { NextResponse } from "next/server";
 import { CoachChatRequestSchema } from "@/lib/schemas/api";
-import { resolveRequestUser } from "@/lib/server/auth";
-import { getFullAccountState } from "@/lib/server/account-repository";
+import { createEmptyAccountState } from "@/lib/shared/account-state";
 import { buildCompactAccountSnapshot } from "@/lib/server/account-snapshot";
 import { generateCoachReply } from "@/lib/server/gemini-client";
 import { jsonErrorResponse } from "@/lib/server/http-errors";
@@ -11,11 +10,11 @@ export const dynamic = "force-dynamic";
 
 export async function POST(request: Request) {
   try {
-    const user = await resolveRequestUser(request);
     const body = (await request.json()) as unknown;
-    const { messages, fastMode } = CoachChatRequestSchema.parse(body);
+    const { messages, fastMode, accountState } =
+      CoachChatRequestSchema.parse(body);
 
-    const state = await getFullAccountState(user);
+    const state = accountState ?? createEmptyAccountState();
     const snapshot = buildCompactAccountSnapshot(state);
 
     const systemInstruction = [

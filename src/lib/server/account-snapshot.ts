@@ -1,6 +1,6 @@
 import "server-only";
 
-import type { FullAccountState } from "./account-repository";
+import type { FullAccountState } from "@/lib/shared/account-state";
 import {
   getArtifactCatalogEntry,
   getCharacterCatalogEntry,

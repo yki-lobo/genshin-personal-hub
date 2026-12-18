@@ -4,17 +4,12 @@ import {
   detectServerFromUid,
 } from "@/lib/schemas/enka";
 import { EnkaSyncRequestSchema } from "@/lib/schemas/api";
-import { resolveRequestUser } from "@/lib/server/auth";
 import {
-  getArtifacts,
-  getFullAccountState,
-  getProfile,
-  getRoster,
-  saveArtifacts,
-  saveProfile,
-  saveRoster,
-} from "@/lib/server/account-repository";
-import { hydrateAccountForClient } from "@/lib/server/account-presenter";
+  createDefaultProfile,
+  createDefaultRoster,
+  normalizeProfileForWrite,
+  stripUndefinedDeep,
+} from "@/lib/shared/account-state";
 import { getEnkaUserAgent } from "@/lib/server/env";
 import {
   mapEnkaHttpError,
@@ -29,14 +24,20 @@ export const dynamic = "force-dynamic";
 
 export async function POST(request: Request) {
   try {
-    const user = await resolveRequestUser(request);
     const body = (await request.json()) as unknown;
-    const { uid } = EnkaSyncRequestSchema.parse(body);
+    const {
+      uid,
+      currentProfile,
+      currentRoster,
+      currentArtifacts,
+    } = EnkaSyncRequestSchema.parse(body);
 
-    const existingProfile = await getProfile(user);
     const now = Date.now();
+    const existingProfile = currentProfile ?? createDefaultProfile(now);
+    const roster = currentRoster ?? createDefaultRoster(now);
+    const artifacts = currentArtifacts ?? {};
 
-    // Verifica trava de TTL persistida no Firestore antes de consultar a Enka
+    // Verifica trava de TTL enviada pelo estado do cliente antes de consultar a Enka
     if (
       existingProfile.nextEnkaFetchAt &&
       existingProfile.nextEnkaFetchAt > now &&
@@ -116,29 +117,31 @@ export async function POST(request: Request) {
     const syncTimestamp = Date.now();
     const nextEnkaFetchAt = syncTimestamp + ttlSeconds * 1000;
 
-    const updatedProfile = await saveProfile(user, {
-      ...existingProfile,
-      uid,
-      nickname: enkaData.playerInfo?.nickname ?? existingProfile.nickname,
-      signature: enkaData.playerInfo?.signature ?? existingProfile.signature,
-      adventureRank:
-        enkaData.playerInfo?.level ?? existingProfile.adventureRank,
-      worldLevel:
-        enkaData.playerInfo?.worldLevel ?? existingProfile.worldLevel,
-      server: detectServerFromUid(uid),
-      lastEnkaSync: syncTimestamp,
-      nextEnkaFetchAt,
-      updatedAt: syncTimestamp,
-    });
+    const nextProfile = normalizeProfileForWrite(
+      {
+        ...existingProfile,
+        uid,
+        nickname: enkaData.playerInfo?.nickname ?? existingProfile.nickname,
+        signature: enkaData.playerInfo?.signature ?? existingProfile.signature,
+        adventureRank:
+          enkaData.playerInfo?.level ?? existingProfile.adventureRank,
+        worldLevel:
+          enkaData.playerInfo?.worldLevel ?? existingProfile.worldLevel,
+        server: detectServerFromUid(uid),
+        lastEnkaSync: syncTimestamp,
+        nextEnkaFetchAt,
+        updatedAt: syncTimestamp,
+      },
+      syncTimestamp
+    );
 
     const avatarList = enkaData.avatarInfoList ?? [];
     if (avatarList.length === 0) {
-      const fullState = await getFullAccountState(user);
       return NextResponse.json({
         ok: true,
         showcaseHidden: true,
         ttlSeconds,
-        nextEnkaFetchAt: updatedProfile.nextEnkaFetchAt,
+        nextEnkaFetchAt: nextProfile.nextEnkaFetchAt,
         summary: {
           updatedCharacters: [],
           addedCharacters: [],
@@ -148,44 +151,33 @@ export async function POST(request: Request) {
         warnings: [
           "Vitrine fechada ou opção 'Mostrar Detalhes dos Personagens' desativada no jogo (avatarInfoList ausente). Apenas os dados básicos do perfil foram atualizados.",
         ],
-        account: hydrateAccountForClient(fullState),
+        nextProfile,
+        nextRoster: roster,
+        nextArtifacts: artifacts,
       });
     }
 
-    const [store, currentRoster, currentArtifacts] = await Promise.all([
-      getEnkaStore(),
-      getRoster(user),
-      getArtifacts(user),
-    ]);
-
+    const store = await getEnkaStore();
     const translated = translateEnkaShowcase(enkaData, store, syncTimestamp);
     const merged = mergeEnkaIntoAccount(
-      currentRoster.characters,
-      currentRoster.weapons,
-      currentArtifacts.items,
+      roster.characters,
+      roster.weapons,
+      artifacts,
       translated
     );
 
-    await Promise.all([
-      saveRoster(user, {
-        characters: merged.characters,
-        weapons: merged.weapons,
-        updatedAt: syncTimestamp,
-      }),
-      saveArtifacts(
-        user,
-        merged.artifacts,
-        currentArtifacts.bucketCount
-      ),
-    ]);
-
-    const fullState = await getFullAccountState(user);
+    const nextRoster = stripUndefinedDeep({
+      characters: merged.characters,
+      weapons: merged.weapons,
+      updatedAt: syncTimestamp,
+    });
+    const nextArtifacts = stripUndefinedDeep(merged.artifacts);
 
     return NextResponse.json({
       ok: true,
       showcaseHidden: false,
       ttlSeconds,
-      nextEnkaFetchAt: updatedProfile.nextEnkaFetchAt,
+      nextEnkaFetchAt: nextProfile.nextEnkaFetchAt,
       summary: {
         updatedCharacters: merged.updatedCharacters,
         addedCharacters: merged.addedCharacters,
@@ -193,7 +185,9 @@ export async function POST(request: Request) {
         syncedArtifactsCount: merged.syncedArtifactsCount,
       },
       warnings: translated.warnings,
-      account: hydrateAccountForClient(fullState),
+      nextProfile,
+      nextRoster,
+      nextArtifacts,
     });
   } catch (error) {
     return jsonErrorResponse(error);

@@ -3,17 +3,27 @@ import {
   ArtifactSlotSchema,
   ArtifactStatKeySchema,
   FirestoreProfileDocSchema,
+  FirestoreRosterDocSchema,
   GoalItemSchema,
   GoodArtifactSchema,
   GoodCharacterSchema,
   GoodKeySchema,
+  GoodMaterialsMapSchema,
   GoodSubstatSchema,
   GoodWeaponSchema,
 } from "./good-firestore";
 import { EnkaUidSchema } from "./enka";
+import { FullAccountStateSchema } from "@/lib/shared/account-state";
+
+export const AccountHydrateRequestSchema = z.object({
+  state: FullAccountStateSchema,
+});
 
 export const EnkaSyncRequestSchema = z.object({
   uid: EnkaUidSchema,
+  currentProfile: FirestoreProfileDocSchema.optional(),
+  currentRoster: FirestoreRosterDocSchema.optional(),
+  currentArtifacts: z.record(z.string(), GoodArtifactSchema).optional(),
 });
 
 export const IntakeImageInputSchema = z.object({
@@ -45,6 +55,7 @@ export const IntakeExtractRequestSchema = z
       .default([]),
     audio: IntakeAudioInputSchema.optional(),
     notes: z.string().max(4000).optional(),
+    currentState: FullAccountStateSchema.optional(),
   })
   .superRefine((val, ctx) => {
     const hasNotes = Boolean(val.notes && val.notes.trim().length > 0);
@@ -162,12 +173,25 @@ export const IntakeCommitRequestSchema = z.object({
       })
     )
     .default([]),
+  currentState: FullAccountStateSchema.optional(),
+});
+
+export const PlannerCalculateRequestSchema = z.object({
+  goals: z.array(GoalItemSchema).default([]),
+  materials: GoodMaterialsMapSchema.default({}),
+  dayOfWeek: z.coerce.number().int().min(0).max(6).optional(),
+});
+
+export const GoodExportRequestSchema = z.object({
+  target: z.enum(["full", "seelie"]).default("full"),
+  accountState: FullAccountStateSchema,
 });
 
 export const GoodImportRequestSchema = z.object({
   payload: z.unknown(),
   mode: z.enum(["merge", "replace"]).default("merge"),
   dryRun: z.boolean().default(true),
+  currentState: FullAccountStateSchema.optional(),
 });
 
 export const AccountMutationSchema = z.discriminatedUnion("action", [
@@ -235,4 +259,5 @@ export const CoachChatRequestSchema = z.object({
     .min(1, "Envie ao menos uma pergunta.")
     .max(24),
   fastMode: z.boolean().optional(),
+  accountState: FullAccountStateSchema.optional(),
 });

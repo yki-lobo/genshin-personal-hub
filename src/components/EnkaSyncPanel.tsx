@@ -1,7 +1,14 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { RefreshCw, Search, ShieldCheck, AlertTriangle } from "lucide-react";
+import { RefreshCw, Search, ShieldCheck, AlertTriangle, CheckCircle2 } from "lucide-react";
+import type {
+  FirestoreProfileDoc,
+  FirestoreRosterDoc,
+  GoodArtifact,
+} from "@/lib/schemas/good-firestore";
+import type { AccountMutation } from "@/lib/schemas/api";
+import type { DirtyStateDocs, FullAccountState } from "@/lib/shared/account-state";
 import { ApiClientError, apiFetch } from "@/lib/client/api-client";
 import type { ClientAccountPayload } from "@/lib/client/types";
 
@@ -28,12 +35,20 @@ interface EnkaSyncResponse {
     syncedArtifactsCount: number;
   };
   warnings: string[];
-  account: ClientAccountPayload;
+  nextProfile: FirestoreProfileDoc;
+  nextRoster: FirestoreRosterDoc;
+  nextArtifacts: Record<string, GoodArtifact>;
 }
 
 interface EnkaSyncPanelProps {
+  rawState: FullAccountState;
   account: ClientAccountPayload;
-  onAccountUpdated: (next: ClientAccountPayload) => void;
+  canAccessAccount: boolean;
+  onMutateAccount: (mutation: AccountMutation) => Promise<ClientAccountPayload>;
+  onPersistState: (
+    nextState: FullAccountState,
+    dirtyDocs: DirtyStateDocs
+  ) => Promise<ClientAccountPayload>;
 }
 
 function formatCountdown(msRemaining: number): string {
@@ -44,8 +59,11 @@ function formatCountdown(msRemaining: number): string {
 }
 
 export function EnkaSyncPanel({
+  rawState,
   account,
-  onAccountUpdated,
+  canAccessAccount,
+  onMutateAccount,
+  onPersistState,
 }: EnkaSyncPanelProps) {
   const [uidDraft, setUidDraft] = useState<string | null>(null);
   const [notesDraft, setNotesDraft] = useState<string | null>(null);
@@ -56,6 +74,7 @@ export function EnkaSyncPanel({
 
   const [infoPreview, setInfoPreview] = useState<EnkaInfoPreview | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [notesSavedMsg, setNotesSavedMsg] = useState<string | null>(null);
   const [syncFeedback, setSyncFeedback] = useState<{
     message: string;
     warnings: string[];
@@ -99,15 +118,41 @@ export function EnkaSyncPanel({
   }
 
   async function handleSyncEnka() {
+    if (!canAccessAccount) {
+      setErrorMsg(
+        "Entre com sua conta Google antes de sincronizar e salvar no Firestore."
+      );
+      return;
+    }
+
     setErrorMsg(null);
     setSyncFeedback(null);
     setSyncing(true);
     try {
       const res = await apiFetch<EnkaSyncResponse>("/api/sync/enka", {
         method: "POST",
-        body: JSON.stringify({ uid: uid.trim() }),
+        body: JSON.stringify({
+          uid: uid.trim(),
+          currentProfile: rawState.profile,
+          currentRoster: rawState.roster,
+          currentArtifacts: rawState.artifacts,
+        }),
       });
-      onAccountUpdated(res.account);
+
+      const nextState: FullAccountState = {
+        ...rawState,
+        profile: res.nextProfile,
+        roster: res.showcaseHidden ? rawState.roster : res.nextRoster,
+        artifacts: res.showcaseHidden ? rawState.artifacts : res.nextArtifacts,
+      };
+
+      await onPersistState(nextState, {
+        profile: true,
+        roster: !res.showcaseHidden,
+        artifacts: !res.showcaseHidden,
+      });
+
+      setUidDraft(null);
 
       const summaryParts: string[] = [];
       if (res.summary.addedCharacters.length > 0) {
@@ -144,21 +189,23 @@ export function EnkaSyncPanel({
   }
 
   async function handleSaveNotes() {
+    if (!canAccessAccount) {
+      setErrorMsg(
+        "Entre com sua conta Google antes de salvar notas em state/profile."
+      );
+      return;
+    }
+
     setSavingNotes(true);
     setErrorMsg(null);
+    setNotesSavedMsg(null);
     try {
-      const res = await apiFetch<{ account: ClientAccountPayload }>(
-        "/api/account",
-        {
-          method: "PATCH",
-          body: JSON.stringify({
-            action: "update_profile",
-            patch: { notes },
-          }),
-        }
-      );
-      onAccountUpdated(res.account);
+      await onMutateAccount({
+        action: "update_profile",
+        patch: { notes },
+      });
       setNotesDraft(null);
+      setNotesSavedMsg("Notas salvas com sucesso no Firestore (state/profile).");
     } catch (err) {
       setErrorMsg(
         err instanceof Error ? err.message : "Erro ao salvar notas do perfil."
@@ -219,7 +266,7 @@ export function EnkaSyncPanel({
         <button
           type="button"
           onClick={handleSyncEnka}
-          disabled={syncing || !uid.trim() || cooldownRemainingMs > 0}
+          disabled={!canAccessAccount || syncing || !uid.trim() || cooldownRemainingMs > 0}
           className="inline-flex items-center justify-center gap-1.5 rounded-md bg-amber-600 px-4 py-2 text-sm font-semibold text-white hover:bg-amber-500 disabled:cursor-not-allowed disabled:bg-slate-700 disabled:text-slate-400"
         >
           <RefreshCw className={`h-4 w-4 ${syncing ? "animate-spin" : ""}`} />
@@ -265,19 +312,29 @@ export function EnkaSyncPanel({
         <input
           type="text"
           value={notes}
-          onChange={(e) => setNotesDraft(e.target.value)}
+          onChange={(e) => {
+            setNotesDraft(e.target.value);
+            if (notesSavedMsg) setNotesSavedMsg(null);
+          }}
           placeholder="Notas pessoais da conta (ex.: foco Abismo 12, prioridade de resina, banner alvo)..."
           className="flex-1 rounded-md border border-slate-800 bg-slate-950 px-3 py-1.5 text-xs text-slate-200 placeholder:text-slate-500 focus:border-slate-600 focus:outline-none"
         />
         <button
           type="button"
           onClick={handleSaveNotes}
-          disabled={savingNotes}
+          disabled={savingNotes || !canAccessAccount}
           className="rounded-md border border-slate-700 bg-slate-800 px-3 py-1.5 text-xs font-medium text-slate-200 hover:bg-slate-700 disabled:opacity-50"
         >
           {savingNotes ? "Salvando..." : "Salvar Notas"}
         </button>
       </div>
+
+      {notesSavedMsg && (
+        <div className="mt-2 flex items-center gap-1.5 text-xs text-emerald-300">
+          <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
+          <span>{notesSavedMsg}</span>
+        </div>
+      )}
     </section>
   );
 }

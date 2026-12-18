@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { User } from "firebase/auth";
 import {
   LayoutGrid,
@@ -13,6 +13,17 @@ import {
   Shield,
   ExternalLink,
 } from "lucide-react";
+import type { AccountMutation } from "@/lib/schemas/api";
+import {
+  applyAccountMutation,
+  createEmptyAccountState,
+  type DirtyStateDocs,
+  type FullAccountState,
+} from "@/lib/shared/account-state";
+import {
+  loadAccountStateFromFirestore,
+  persistDirtyAccountDocs,
+} from "@/lib/client/account-store";
 import { apiFetch } from "@/lib/client/api-client";
 import {
   FirebaseSignInError,
@@ -58,10 +69,17 @@ export function AppShell() {
   const [firebaseUser, setFirebaseUser] = useState<User | null>(null);
   const [authReady, setAuthReady] = useState(false);
 
+  const [rawState, setRawState] = useState<FullAccountState>(() =>
+    createEmptyAccountState(0)
+  );
+  const rawStateRef = useRef<FullAccountState>(rawState);
+
   const [account, setAccount] = useState<ClientAccountPayload>(EMPTY_ACCOUNT);
-  const [loadingAccount, setLoadingAccount] = useState(false);
+  const [loadedUid, setLoadedUid] = useState<string | null>(null);
   const [accountError, setAccountError] = useState<string | null>(null);
   const [needsStandaloneTab, setNeedsStandaloneTab] = useState(false);
+
+  const firebaseReady = isFirebaseClientConfigured();
 
   useEffect(() => {
     let active = true;
@@ -79,6 +97,13 @@ export function AppShell() {
       setAuthReady(true);
       if (u) {
         setNeedsStandaloneTab(false);
+      } else {
+        const empty = createEmptyAccountState(0);
+        rawStateRef.current = empty;
+        setRawState(empty);
+        setAccount(EMPTY_ACCOUNT);
+        setLoadedUid(null);
+        setAccountError(null);
       }
     });
 
@@ -88,18 +113,27 @@ export function AppShell() {
     };
   }, []);
 
+  // Regra estrita: nenhuma leitura do Firestore dispara antes de onAuthStateChanged confirmar user !== null
   useEffect(() => {
-    if (!authReady || !health) return;
-    if (health.authMode === "google" && !firebaseUser) return;
-    if (!health.firestoreConfigured) return;
+    if (!authReady || !firebaseUser || !firebaseReady) return;
 
     let cancelled = false;
-    apiFetch<{ account: ClientAccountPayload }>("/api/account")
-      .then((res) => {
+    loadAccountStateFromFirestore(firebaseUser.uid)
+      .then(async (loaded) => {
         if (cancelled) return;
-        setAccount(res.account);
+        const hydrated = await apiFetch<{ account: ClientAccountPayload }>(
+          "/api/account/hydrate",
+          {
+            method: "POST",
+            body: JSON.stringify({ state: loaded }),
+          }
+        );
+        if (cancelled) return;
+        rawStateRef.current = loaded;
+        setRawState(loaded);
+        setAccount(hydrated.account);
+        setLoadedUid(firebaseUser.uid);
         setAccountError(null);
-        setLoadingAccount(false);
       })
       .catch((err) => {
         if (cancelled) return;
@@ -108,13 +142,55 @@ export function AppShell() {
             ? err.message
             : "Erro ao carregar conta do Firestore."
         );
-        setLoadingAccount(false);
+        setLoadedUid(firebaseUser.uid);
       });
 
     return () => {
       cancelled = true;
     };
-  }, [authReady, health, firebaseUser]);
+  }, [authReady, firebaseUser, firebaseReady]);
+
+  async function persistAndHydrate(
+    nextState: FullAccountState,
+    dirtyDocs: DirtyStateDocs
+  ): Promise<ClientAccountPayload> {
+    const uid = firebaseUser?.uid;
+    if (!uid) {
+      throw new Error(
+        "Entre com sua conta Google antes de gravar alterações no Firestore."
+      );
+    }
+
+    const saved = await persistDirtyAccountDocs(
+      nextState,
+      dirtyDocs,
+      rawStateRef.current.artifactBucketCount,
+      uid
+    );
+    const hydrated = await apiFetch<{ account: ClientAccountPayload }>(
+      "/api/account/hydrate",
+      {
+        method: "POST",
+        body: JSON.stringify({ state: saved }),
+      }
+    );
+
+    rawStateRef.current = saved;
+    setRawState(saved);
+    setAccount(hydrated.account);
+    setAccountError(null);
+    return hydrated.account;
+  }
+
+  async function handleAccountMutation(
+    mutation: AccountMutation
+  ): Promise<ClientAccountPayload> {
+    const { nextState, dirtyDocs } = applyAccountMutation(
+      rawStateRef.current,
+      mutation
+    );
+    return persistAndHydrate(nextState, dirtyDocs);
+  }
 
   async function handleGoogleLogin() {
     setAccountError(null);
@@ -131,20 +207,17 @@ export function AppShell() {
     }
   }
 
-  const canAccessAccount = Boolean(
-    health &&
-      health.firestoreConfigured &&
-      (health.authMode === "single-user" || Boolean(firebaseUser))
+  const canAccessAccount = Boolean(authReady && firebaseUser && firebaseReady);
+  const loadingAccount = Boolean(
+    canAccessAccount && firebaseUser && loadedUid !== firebaseUser.uid && !accountError
   );
 
   const firestoreModeLabel =
-    health?.firestoreMode === "rest-user-token"
-      ? `REST (${health.firestoreDatabaseId})`
-      : health?.firestoreMode === "admin-sdk"
-        ? `Admin (${health.firestoreDatabaseId})`
-        : health?.firestoreMode === "emulator"
-          ? "Emulador"
-          : "Não configurado";
+    health?.firestoreMode === "client-sdk"
+      ? `Client SDK (${health.firestoreDatabaseId})`
+      : firebaseReady
+        ? "Client SDK"
+        : "Não configurado";
 
   return (
     <div className="min-h-screen bg-slate-950 text-slate-100">
@@ -167,47 +240,36 @@ export function AppShell() {
           </div>
 
           <div className="flex flex-wrap items-center gap-2 text-xs">
-            {health && (
-              <span className="rounded border border-slate-800 bg-slate-950 px-2.5 py-1 text-slate-300">
-                Modo:{" "}
-                <strong className="text-slate-100">
-                  {health.authMode === "single-user"
-                    ? `Single-User (${health.singleUserId})`
-                    : "Google Sign-In"}
-                </strong>
-                {" · "}
-                <span className="text-slate-400">{firestoreModeLabel}</span>
-              </span>
-            )}
+            <span className="rounded border border-slate-800 bg-slate-950 px-2.5 py-1 text-slate-300">
+              Modo: <strong className="text-slate-100">Google Sign-In</strong>
+              {" · "}
+              <span className="text-slate-400">{firestoreModeLabel}</span>
+            </span>
 
-            {health?.authMode === "google" && (
-              <>
-                {firebaseUser ? (
-                  <div className="flex items-center gap-2">
-                    <span className="text-slate-300">
-                      {firebaseUser.email ?? firebaseUser.displayName}
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => void signOutClient()}
-                      className="inline-flex items-center gap-1 rounded border border-slate-700 bg-slate-800 px-2.5 py-1 text-slate-200 hover:bg-slate-700"
-                    >
-                      <LogOut className="h-3.5 w-3.5" />
-                      Sair
-                    </button>
-                  </div>
-                ) : (
-                  <button
-                    type="button"
-                    disabled={!isFirebaseClientConfigured()}
-                    onClick={handleGoogleLogin}
-                    className="inline-flex items-center gap-1.5 rounded bg-amber-600 px-3 py-1.5 font-semibold text-white hover:bg-amber-500 disabled:opacity-50"
-                  >
-                    <LogIn className="h-3.5 w-3.5" />
-                    Entrar com Google
-                  </button>
-                )}
-              </>
+            {firebaseUser ? (
+              <div className="flex items-center gap-2">
+                <span className="text-slate-300">
+                  {firebaseUser.email ?? firebaseUser.displayName ?? firebaseUser.uid}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => void signOutClient()}
+                  className="inline-flex items-center gap-1 rounded border border-slate-700 bg-slate-800 px-2.5 py-1 text-slate-200 hover:bg-slate-700"
+                >
+                  <LogOut className="h-3.5 w-3.5" />
+                  Sair
+                </button>
+              </div>
+            ) : (
+              <button
+                type="button"
+                disabled={!firebaseReady}
+                onClick={handleGoogleLogin}
+                className="inline-flex items-center gap-1.5 rounded bg-amber-600 px-3 py-1.5 font-semibold text-white hover:bg-amber-500 disabled:opacity-50"
+              >
+                <LogIn className="h-3.5 w-3.5" />
+                Entrar com Google
+              </button>
             )}
           </div>
         </div>
@@ -242,7 +304,7 @@ export function AppShell() {
       <main className="mx-auto max-w-7xl space-y-4 px-4 py-4">
         {/* DIAGNOSTICO DE AMBIENTE */}
         {health &&
-          (!health.firestoreConfigured ||
+          (!firebaseReady ||
             !health.geminiConfigured ||
             health.modelConfigError) && (
             <div className="rounded-lg border border-amber-700/70 bg-amber-950/30 p-3 text-xs text-amber-100">
@@ -250,15 +312,15 @@ export function AppShell() {
                 <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-amber-400" />
                 <div className="space-y-1">
                   <div className="font-semibold">Configuração de ambiente:</div>
-                  {!health.firestoreConfigured && (
+                  {!firebaseReady && (
                     <div>
                       • <strong>Firebase / Firestore:</strong> aguarde o
-                      provisionamento automático de{" "}
+                      provisionamento de{" "}
                       <code>firebase-applet-config.json</code> ou defina{" "}
                       <code>NEXT_PUBLIC_FIREBASE_*</code> no{" "}
-                      <code>.env.local</code> (para modo local single-user,
-                      configure Admin SDK ou <code>FIRESTORE_EMULATOR_HOST</code>
-                      ).
+                      <code>.env.local</code>. Toda leitura e gravação em{" "}
+                      <code>users/&#123;uid&#125;/state/*</code> ocorre direto
+                      pelo Client SDK autenticado no navegador.
                     </div>
                   )}
                   {!health.geminiConfigured && (
@@ -279,25 +341,26 @@ export function AppShell() {
             </div>
           )}
 
-        {health?.authMode === "google" && !firebaseUser && (
+        {authReady && !firebaseUser && (
           <div className="rounded-lg border border-slate-800 bg-slate-900 p-6 text-center">
             <h2 className="text-base font-semibold text-slate-100">
               Conecte sua conta para acessar seus dados no Firestore
             </h2>
             <p className="mt-1 text-xs text-slate-400">
               Cada usuário é isolado em{" "}
-              <code>users/&#123;userId&#125;/state/*</code> com leitura e escrita
-              validadas pelas regras do Firestore via seu token Google.
+              <code>users/&#123;auth.uid&#125;/state/*</code> com leitura e
+              escrita autenticadas diretamente via Firebase Client SDK no
+              navegador.
             </p>
             <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
               <button
                 type="button"
-                disabled={!isFirebaseClientConfigured()}
+                disabled={!firebaseReady}
                 onClick={handleGoogleLogin}
                 className="inline-flex items-center gap-2 rounded-md bg-amber-600 px-4 py-2 text-xs font-semibold text-white hover:bg-amber-500 disabled:opacity-50"
               >
                 <LogIn className="h-4 w-4" />
-                {isFirebaseClientConfigured()
+                {firebaseReady
                   ? "Entrar com Google"
                   : "Aguardando firebase-applet-config.json"}
               </button>
@@ -318,7 +381,10 @@ export function AppShell() {
         )}
 
         {accountError && (
-          <div className="rounded-md border border-rose-800 bg-rose-950/60 p-3 text-xs text-rose-200">
+          <div
+            role="alert"
+            className="rounded-md border border-rose-800 bg-rose-950/60 p-3 text-xs text-rose-200"
+          >
             {accountError}
           </div>
         )}
@@ -331,44 +397,55 @@ export function AppShell() {
 
         {activeTab === "account" && (
           <div className="space-y-4">
-            <EnkaSyncPanel account={account} onAccountUpdated={setAccount} />
-            <GoodInteropBar onAccountUpdated={setAccount} />
-            <AccountTabs account={account} onAccountUpdated={setAccount} />
+            <EnkaSyncPanel
+              rawState={rawState}
+              account={account}
+              canAccessAccount={canAccessAccount}
+              onMutateAccount={handleAccountMutation}
+              onPersistState={persistAndHydrate}
+            />
+            <GoodInteropBar
+              rawState={rawState}
+              canAccessAccount={canAccessAccount}
+              onPersistState={persistAndHydrate}
+            />
+            <AccountTabs
+              account={account}
+              canAccessAccount={canAccessAccount}
+              onMutateAccount={handleAccountMutation}
+            />
           </div>
         )}
 
         {activeTab === "scanner" && (
-          <ScannerPanel onAccountUpdated={setAccount} />
+          <ScannerPanel
+            rawState={rawState}
+            canAccessAccount={canAccessAccount}
+            onPersistState={persistAndHydrate}
+          />
         )}
 
         {activeTab === "planner" && (
           <FarmPlannerPanel
+            rawState={rawState}
             account={account}
-            onAccountUpdated={setAccount}
             canAccessAccount={canAccessAccount}
-            authMode={health?.authMode ?? "google"}
-            firebaseReady={isFirebaseClientConfigured()}
+            firebaseReady={firebaseReady}
             onSignIn={handleGoogleLogin}
+            onMutateAccount={handleAccountMutation}
           />
         )}
 
         {activeTab === "coach" && (
           <CoachChatPanel
+            rawState={rawState}
             account={account}
             coachModel={health?.coachModel ?? "gemini-4-hydrogen"}
-            extractionModel={health?.extractionModel ?? "gemini-3.5-flash-lite"}
+            extractionModel={
+              health?.extractionModel ?? "gemini-3.5-flash-lite"
+            }
           />
         )}
-
-        {!canAccessAccount &&
-          health?.authMode === "single-user" &&
-          !health.firestoreConfigured && (
-            <p className="text-center text-[11px] text-slate-500">
-              Dica: você pode testar <code>GET /api/catalog/search</code> e{" "}
-              <code>GET /api/sync/enka/info?uid=...</code> imediatamente mesmo
-              antes de configurar o Firestore.
-            </p>
-          )}
       </main>
     </div>
   );

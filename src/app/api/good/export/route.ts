@@ -1,22 +1,18 @@
 import { NextResponse } from "next/server";
+import { GoodExportRequestSchema } from "@/lib/schemas/api";
 import {
   GoodExportFullSchema,
   GoodExportSeelieMaterialsSchema,
 } from "@/lib/schemas/good-firestore";
-import { resolveRequestUser } from "@/lib/server/auth";
-import { getFullAccountState } from "@/lib/server/account-repository";
 import { jsonErrorResponse } from "@/lib/server/http-errors";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
-export async function GET(request: Request) {
+export async function POST(request: Request) {
   try {
-    const user = await resolveRequestUser(request);
-    const { searchParams } = new URL(request.url);
-    const target = searchParams.get("target") === "seelie" ? "seelie" : "full";
-
-    const state = await getFullAccountState(user);
+    const body = (await request.json()) as unknown;
+    const { target, accountState: state } = GoodExportRequestSchema.parse(body);
 
     if (target === "seelie") {
       const seeliePayload = GoodExportSeelieMaterialsSchema.parse({

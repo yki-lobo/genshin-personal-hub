@@ -23,7 +23,7 @@ import {
   formatStatValue,
   minAscensionForLevel,
 } from "@/lib/shared/good-key";
-import { apiFetch } from "@/lib/client/api-client";
+import type { AccountMutation } from "@/lib/schemas/api";
 import type {
   CatalogItemOption,
   ClientAccountPayload,
@@ -38,10 +38,15 @@ type SubTab = "characters" | "weapons" | "artifacts" | "materials";
 
 interface AccountTabsProps {
   account: ClientAccountPayload;
-  onAccountUpdated: (next: ClientAccountPayload) => void;
+  canAccessAccount: boolean;
+  onMutateAccount: (mutation: AccountMutation) => Promise<ClientAccountPayload>;
 }
 
-export function AccountTabs({ account, onAccountUpdated }: AccountTabsProps) {
+export function AccountTabs({
+  account,
+  canAccessAccount,
+  onMutateAccount,
+}: AccountTabsProps) {
   const [subTab, setSubTab] = useState<SubTab>("characters");
   const [search, setSearch] = useState("");
   const [slotFilter, setSlotFilter] = useState<ArtifactSlot | "all">("all");
@@ -60,18 +65,15 @@ export function AccountTabs({ account, onAccountUpdated }: AccountTabsProps) {
   const [newArtRarity, setNewArtRarity] = useState(5);
   const [newMaterialCount, setNewMaterialCount] = useState(10);
 
-  async function mutate(payload: unknown, busyId: string) {
+  async function mutate(mutation: AccountMutation, busyId: string) {
+    if (!canAccessAccount) {
+      setErrorMsg("Entre com sua conta Google antes de editar itens da conta.");
+      return;
+    }
     setBusyKey(busyId);
     setErrorMsg(null);
     try {
-      const res = await apiFetch<{ account: ClientAccountPayload }>(
-        "/api/account",
-        {
-          method: "PATCH",
-          body: JSON.stringify(payload),
-        }
-      );
-      onAccountUpdated(res.account);
+      await onMutateAccount(mutation);
     } catch (err) {
       setErrorMsg(
         err instanceof Error ? err.message : "Erro ao atualizar conta."

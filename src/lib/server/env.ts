@@ -21,7 +21,8 @@ function assertAllowedGeminiModel(modelName: string, envVarName: string): string
 }
 
 export function getExtractionModel(): string {
-  const raw = process.env.GEMINI_EXTRACTION_MODEL?.trim() || DEFAULT_EXTRACTION_MODEL;
+  const raw =
+    process.env.GEMINI_EXTRACTION_MODEL?.trim() || DEFAULT_EXTRACTION_MODEL;
   return assertAllowedGeminiModel(raw, "GEMINI_EXTRACTION_MODEL");
 }
 
@@ -33,14 +34,6 @@ export function getCoachModel(): string {
 export function getGeminiApiKey(): string | null {
   const key = process.env.GEMINI_API_KEY?.trim();
   return key && key.length > 0 ? key : null;
-}
-
-export function isSingleUserMode(): boolean {
-  return process.env.SINGLE_USER_MODE === "true";
-}
-
-export function getSingleUserId(): string {
-  return process.env.SINGLE_USER_ID?.trim() || "local-owner";
 }
 
 export function getEnkaUserAgent(): string {

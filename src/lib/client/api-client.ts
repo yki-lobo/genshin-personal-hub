@@ -1,7 +1,5 @@
 "use client";
 
-import { getCurrentIdToken } from "./firebase-client";
-
 export class ApiClientError extends Error {
   public readonly status: number;
   public readonly code?: string;
@@ -28,11 +26,6 @@ export async function apiFetch<T>(
   const headers = new Headers(init.headers);
   if (!headers.has("Content-Type") && init.body && typeof init.body === "string") {
     headers.set("Content-Type", "application/json");
-  }
-
-  const token = await getCurrentIdToken();
-  if (token && !headers.has("Authorization")) {
-    headers.set("Authorization", `Bearer ${token}`);
   }
 
   const res = await fetch(url, {
@@ -62,17 +55,19 @@ export async function apiFetch<T>(
   return parsed as T;
 }
 
-export async function downloadProtectedFile(
+export async function downloadPostFile(
   url: string,
+  body: unknown,
   fallbackFileName: string
 ): Promise<void> {
-  const headers = new Headers();
-  const token = await getCurrentIdToken();
-  if (token) {
-    headers.set("Authorization", `Bearer ${token}`);
-  }
+  const res = await fetch(url, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify(body),
+  });
 
-  const res = await fetch(url, { headers });
   if (!res.ok) {
     const text = await res.text();
     let message = `Erro HTTP ${res.status}`;

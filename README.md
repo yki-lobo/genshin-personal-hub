@@ -27,44 +27,45 @@ Web App pessoal de gestão, sincronização, planejamento de farm e consultoria 
 
 ---
 
-## Arquitetura de Pastas & Isolamento `server-only`
+## Arquitetura de Pastas & Persistência 100% Client SDK + `/api/*` Stateless
 
 ```text
 ├── firebase-applet-config.json       # Config Web/Firestore provisionada (AI Studio / Firebase)
 ├── firebase-blueprint.json           # Blueprint canônico das 5 entidades Firestore
-├── firestore.rules                   # Regras reforçadas (e-mail verificado, IDs, hasOnly)
+├── firestore.rules                   # Regra recursiva ancorada em request.auth.uid (/users/{userId}/{document=**})
 ├── metadata.json                     # Metadados do applet (permissão de microfone + Gemini server-side)
 ├── next.config.ts                    # allowedDevOrigins para preview + serverExternalPackages
 └── src/
-    ├── app/api/                      # Route Handlers server-side (Enka, Intake, Coach, GOOD, Catalog, Planner)
+    ├── app/api/                      # Route Handlers 100% stateless (Enka, Intake, Coach, GOOD, Hydrate, Catalog, Planner)
     ├── components/                   # Client Components mobile-first (grade 2×2 no celular)
     └── lib/
-        ├── client/                   # Auth popup-only, Firestore connection check, apiFetch, canvas
+        ├── client/                   # Google Sign-In popup, account-store (Firebase Client SDK), canvas, api-client
         ├── schemas/                  # Contratos canônicos Zod (good-firestore.ts, enka.ts, api.ts)
-        ├── server/                   # Todos marcados com `import "server-only"` (REST API v1 + Admin fallback)
-        └── shared/                   # Helpers isomórficos (firebase-config.ts, toGoodKey, buckets)
+        ├── server/                   # Todos marcados com `import "server-only"` (zero acesso ao Firestore no servidor)
+        └── shared/                   # Helpers isomórficos (account-state.ts, firebase-config.ts, toGoodKey, buckets)
 ```
 
-> **Isolamento de Bundle:** `genshin-db`, `firebase-admin` e `@google/genai` são importados **exclusivamente** em módulos `src/lib/server/*` marcados com `import "server-only"` e configurados em `serverExternalPackages` no [next.config.ts](next.config.ts), impedindo que os 80+ MB do catálogo cheguem ao bundle do navegador.
+> **Isolamento de Bundle:** `genshin-db` e `@google/genai` são importados **exclusivamente** em módulos `src/lib/server/*` marcados com `import "server-only"` e configurados em `serverExternalPackages` no [next.config.ts](next.config.ts), impedindo que os 80+ MB do catálogo cheguem ao bundle do navegador.
 
 ---
 
-## Firebase sem `FIREBASE_PRIVATE_KEY` & Modelagem Compacta
+## Persistência Autenticada no Firestore & Modelagem Compacta
 
-O backend funciona pronto no AI Studio / Firebase sem exigir download nem colagem de chave privada de conta de serviço:
-- **Configuração automática:** [firebase-config.ts](src/lib/shared/firebase-config.ts) lê `NEXT_PUBLIC_FIREBASE_*` (se preenchidas) ou [firebase-applet-config.json](firebase-applet-config.json) (incluindo `firestoreDatabaseId`).
-- **Firestore REST API v1 com token do usuário:** [auth.ts](src/lib/server/auth.ts) valida o token do Google Sign-In (exigindo e-mail verificado) e [firestore-rest.ts](src/lib/server/firestore-rest.ts) lê/escreve diretamente via Firestore REST API v1 usando o próprio `Bearer` token do usuário, obedecendo integralmente às regras de [firestore.rules](firestore.rules).
-- **Fallback local / Emulador:** Se `FIRESTORE_EMULATOR_HOST` ou credenciais de `firebase-admin` estiverem configuradas (ex.: `SINGLE_USER_MODE=true`), [account-repository.ts](src/lib/server/account-repository.ts) usa o Admin SDK automaticamente.
+Para eliminar erros de `Missing or insufficient permissions` e dispensar qualquer chave privada (`FIREBASE_PRIVATE_KEY`) no servidor:
+- **Toda leitura e escrita no Firestore ocorre diretamente no navegador pelo Firebase Client SDK autenticado** ([account-store.ts](src/lib/client/account-store.ts)), sempre usando `auth.currentUser.uid` nos caminhos e somente após `onAuthStateChanged` confirmar `user !== null`.
+- **Todas as rotas `/api/*` são 100% stateless**: recebem o estado necessário no corpo JSON, processam Enka.Network / Gemini / `genshin-db` estritamente no servidor e devolvem o resultado pronto para o cliente autenticado persistir no Firestore.
+- **[firestore.rules](firestore.rules)** utiliza a regra recursiva `match /users/{userId}/{document=**}` exigindo `request.auth != null && request.auth.uid == userId` (cobrindo os 5 documentos compactos sob `users/{uid}/state/*`).
+- **[firebase-config.ts](src/lib/shared/firebase-config.ts)** lê `NEXT_PUBLIC_FIREBASE_*` (se preenchidas) ou [firebase-applet-config.json](firebase-applet-config.json) (incluindo `firestoreDatabaseId`).
 
-Todo o estado de cada usuário reside em poucos documentos compactos sob `users/{userId}/state/`:
+Todo o estado de cada usuário reside em poucos documentos compactos sob `users/{auth.uid}/state/`:
 
 | Documento | Conteúdo |
 | :--- | :--- |
-| `users/{userId}/state/profile` | UID, nickname, signature, AR, Nível de Mundo, servidor, `lastEnkaSync`, `nextEnkaFetchAt`, notas |
-| `users/{userId}/state/roster` | Mapas `characters` e `weapons` (GOOD com `id` único para cópias repetidas) |
-| `users/{userId}/state/materials` | Mapa plano `items: Record<string, number>` pronto para exportação 1:1 no SEELIE.me |
-| `users/{userId}/state/artifacts_0` | Particionável em `artifacts_1`, `artifacts_2` caso se aproxime de 1 MiB |
-| `users/{userId}/state/goals` | Lista de metas de ascensão de personagens, armas e talentos |
+| `users/{auth.uid}/state/profile` | UID, nickname, signature, AR, Nível de Mundo, servidor, `lastEnkaSync`, `nextEnkaFetchAt`, notas |
+| `users/{auth.uid}/state/roster` | Mapas `characters` e `weapons` (GOOD com `id` único para cópias repetidas) |
+| `users/{auth.uid}/state/materials` | Mapa plano `items: Record<string, number>` pronto para exportação 1:1 no SEELIE.me |
+| `users/{auth.uid}/state/artifacts_0` | Particionável em `artifacts_1`, `artifacts_2` caso se aproxime de 1 MiB |
+| `users/{auth.uid}/state/goals` | Lista de metas de ascensão de personagens, armas e talentos |
 
 ---
 
@@ -75,12 +76,10 @@ npm install
 cp .env.example .env.local
 ```
 
-1. **Com Google Sign-In (sem `FIREBASE_PRIVATE_KEY`):**
-   - Preencha `firebase-applet-config.json` (ou `NEXT_PUBLIC_FIREBASE_*` no `.env.local`), mantenha `SINGLE_USER_MODE=false` e defina `GEMINI_API_KEY`.
-2. **Com `SINGLE_USER_MODE=true` local:**
-   - Configure `FIREBASE_PROJECT_ID`, `FIREBASE_CLIENT_EMAIL` e `FIREBASE_PRIVATE_KEY` (ou `FIRESTORE_EMULATOR_HOST=127.0.0.1:8080`) + `GEMINI_API_KEY`.
-3. **Preview no AI Studio / Next.js 16:**
-   - `next.config.ts` libera `*.run.app`, `aistudio.google.com`, `*.googleusercontent.com`, `localhost`, `127.0.0.1` e o host dinâmico de `APP_URL` em `allowedDevOrigins` para carregar `/_next/static/*` sem erro 403 no iframe de preview.
+1. **Firebase (Google Sign-In + Client SDK):**
+   - Preencha `firebase-applet-config.json` (ou `NEXT_PUBLIC_FIREBASE_*` no `.env.local`), aplique [firestore.rules](firestore.rules) no projeto Firebase e defina `GEMINI_API_KEY`.
+2. **Preview no AI Studio / Next.js 16:**
+   - `next.config.ts` libera `**.run.app`, `aistudio.google.com`, `**.aistudio.google.com`, `**.googleusercontent.com`, `localhost`, `127.0.0.1` e o host dinâmico de `APP_URL` em `allowedDevOrigins` para carregar `/_next/static/*` sem erro 403 no iframe de preview.
 
 ```bash
 npm run dev
@@ -91,7 +90,7 @@ npm run dev
 ## Scripts de Verificação
 
 ```bash
-npm test       # Suíte Vitest (schemas, name-resolver, enka-mapper, HITL, planner, env, firestore-rest)
+npm test       # Suíte Vitest (schemas, account-store, rotas stateless, name-resolver, enka-mapper, HITL, planner, env)
 npm run typecheck
 npm run lint
 npm run build

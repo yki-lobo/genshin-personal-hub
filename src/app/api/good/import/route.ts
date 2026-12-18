@@ -7,20 +7,22 @@ import {
   type GoodMaterialsMap,
   type GoodWeapon,
 } from "@/lib/schemas/good-firestore";
-import { resolveRequestUser } from "@/lib/server/auth";
 import {
-  getFullAccountState,
-  saveArtifacts,
-  saveMaterials,
-  saveRoster,
-} from "@/lib/server/account-repository";
+  createEmptyAccountState,
+  stripUndefinedDeep,
+  type DirtyStateDocs,
+  type FullAccountState,
+} from "@/lib/shared/account-state";
+import { partitionArtifactsIntoBuckets } from "@/lib/shared/artifact-buckets";
 import { hydrateAccountForClient } from "@/lib/server/account-presenter";
 import { jsonErrorResponse } from "@/lib/server/http-errors";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
-function artifactFingerprint(a: Omit<GoodArtifact, "id" | "source" | "updatedAt">) {
+function artifactFingerprint(
+  a: Omit<GoodArtifact, "id" | "source" | "updatedAt">
+) {
   const subs = a.substats
     .map((s) => `${s.key}:${s.value}`)
     .sort()
@@ -30,12 +32,12 @@ function artifactFingerprint(a: Omit<GoodArtifact, "id" | "source" | "updatedAt"
 
 export async function POST(request: Request) {
   try {
-    const user = await resolveRequestUser(request);
     const body = (await request.json()) as unknown;
     const req = GoodImportRequestSchema.parse(body);
 
     const parsedGood = GoodExportFullSchema.parse(req.payload);
-    const current = await getFullAccountState(user);
+    const now = Date.now();
+    const current = req.currentState ?? createEmptyAccountState(now);
 
     const importedCounts = {
       characters: parsedGood.characters?.length ?? 0,
@@ -62,7 +64,6 @@ export async function POST(request: Request) {
       });
     }
 
-    const now = Date.now();
     const nextChars: Record<string, GoodCharacter> =
       req.mode === "replace" && parsedGood.characters !== undefined
         ? {}
@@ -82,11 +83,11 @@ export async function POST(request: Request) {
 
     if (parsedGood.characters) {
       for (const c of parsedGood.characters) {
-        nextChars[c.key] = {
+        nextChars[c.key] = stripUndefinedDeep({
           ...c,
-          source: "import",
+          source: "import" as const,
           updatedAt: now,
-        };
+        });
       }
     }
 
@@ -104,12 +105,12 @@ export async function POST(request: Request) {
           ? existingByKeyLoc.get(`${w.key}::${w.location}`)
           : undefined;
         const id = matchedId ?? `import_w_${w.key}_${idx}_${now}`;
-        nextWeapons[id] = {
+        nextWeapons[id] = stripUndefinedDeep({
           ...w,
           id,
-          source: "import",
+          source: "import" as const,
           updatedAt: now,
-        };
+        });
       });
     }
 
@@ -124,12 +125,12 @@ export async function POST(request: Request) {
         const fp = artifactFingerprint(a);
         const matchedId = existingByFp.get(fp);
         const id = matchedId ?? `import_a_${a.setKey}_${a.slotKey}_${idx}_${now}`;
-        nextArtifacts[id] = {
+        nextArtifacts[id] = stripUndefinedDeep({
           ...a,
           id,
-          source: "import",
+          source: "import" as const,
           updatedAt: now,
-        };
+        });
       });
     }
 
@@ -138,28 +139,56 @@ export async function POST(request: Request) {
         nextMaterials = { ...parsedGood.materials };
       } else {
         for (const [k, count] of Object.entries(parsedGood.materials)) {
-          nextMaterials[k] = count;
+          if (count <= 0) {
+            delete nextMaterials[k];
+          } else {
+            nextMaterials[k] = count;
+          }
         }
       }
     }
 
-    await Promise.all([
-      saveRoster(user, {
-        characters: nextChars,
-        weapons: nextWeapons,
-        updatedAt: now,
-      }),
-      saveArtifacts(user, nextArtifacts, current.artifactBucketCount),
-      saveMaterials(user, nextMaterials),
-    ]);
+    const rosterChanged =
+      parsedGood.characters !== undefined || parsedGood.weapons !== undefined;
+    const artifactsChanged = parsedGood.artifacts !== undefined;
+    const materialsChanged = parsedGood.materials !== undefined;
 
-    const updated = await getFullAccountState(user);
+    const nextState: FullAccountState = {
+      profile: current.profile,
+      roster: rosterChanged
+        ? {
+            characters: nextChars,
+            weapons: nextWeapons,
+            updatedAt: now,
+          }
+        : current.roster,
+      materials: materialsChanged
+        ? {
+            items: nextMaterials,
+            updatedAt: now,
+          }
+        : current.materials,
+      artifacts: nextArtifacts,
+      artifactBucketCount: artifactsChanged
+        ? partitionArtifactsIntoBuckets(nextArtifacts, now).length
+        : current.artifactBucketCount,
+      goals: current.goals,
+    };
+
+    const dirtyDocs: DirtyStateDocs = {
+      roster: rosterChanged,
+      artifacts: artifactsChanged,
+      materials: materialsChanged,
+    };
+
     return NextResponse.json({
       ok: true,
       dryRun: false,
       mode: req.mode,
       importedCounts,
-      account: hydrateAccountForClient(updated),
+      nextState,
+      dirtyDocs,
+      account: hydrateAccountForClient(nextState),
     });
   } catch (error) {
     return jsonErrorResponse(error);

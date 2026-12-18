@@ -5,7 +5,7 @@ import {
   createDefaultMaterials,
   createDefaultProfile,
   createDefaultRoster,
-} from "@/lib/server/account-repository";
+} from "@/lib/shared/account-state";
 
 describe("intake-normalizer (HITL + invariantes do jogo)", () => {
   it("gera avisos para substat plano suspeito, flor != hp, teto de raridade e diff Atualizar", () => {

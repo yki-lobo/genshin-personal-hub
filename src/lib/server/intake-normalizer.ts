@@ -21,7 +21,7 @@ import {
   maxLevelForAscension,
   minAscensionForLevel,
 } from "@/lib/shared/good-key";
-import type { FullAccountState } from "./account-repository";
+import type { FullAccountState } from "@/lib/shared/account-state";
 import {
   resolveArtifactSetName,
   resolveCharacterName,

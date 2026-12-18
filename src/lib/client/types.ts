@@ -8,10 +8,10 @@ import type {
 
 export interface HealthStatus {
   ok: boolean;
-  authMode: "single-user" | "google";
-  singleUserId: string | null;
+  authMode: "google";
+  singleUserId: null;
   firestoreConfigured: boolean;
-  firestoreMode: "emulator" | "rest-user-token" | "admin-sdk" | "unconfigured";
+  firestoreMode: "client-sdk" | "unconfigured";
   firestoreDatabaseId: string;
   hasAppletConfig: boolean;
   geminiConfigured: boolean;

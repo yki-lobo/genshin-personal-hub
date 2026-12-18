@@ -2,7 +2,8 @@
 
 import { useRef, useState } from "react";
 import { Download, Upload, FileJson, X } from "lucide-react";
-import { apiFetch, downloadProtectedFile } from "@/lib/client/api-client";
+import type { DirtyStateDocs, FullAccountState } from "@/lib/shared/account-state";
+import { apiFetch, downloadPostFile } from "@/lib/client/api-client";
 import type { ClientAccountPayload } from "@/lib/client/types";
 
 interface DryRunResponse {
@@ -28,14 +29,25 @@ interface CommitImportResponse {
   ok: boolean;
   dryRun: false;
   mode: "merge" | "replace";
+  nextState: FullAccountState;
+  dirtyDocs: DirtyStateDocs;
   account: ClientAccountPayload;
 }
 
 interface GoodInteropBarProps {
-  onAccountUpdated: (next: ClientAccountPayload) => void;
+  rawState: FullAccountState;
+  canAccessAccount: boolean;
+  onPersistState: (
+    nextState: FullAccountState,
+    dirtyDocs: DirtyStateDocs
+  ) => Promise<ClientAccountPayload>;
 }
 
-export function GoodInteropBar({ onAccountUpdated }: GoodInteropBarProps) {
+export function GoodInteropBar({
+  rawState,
+  canAccessAccount,
+  onPersistState,
+}: GoodInteropBarProps) {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [busy, setBusy] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -52,7 +64,11 @@ export function GoodInteropBar({ onAccountUpdated }: GoodInteropBarProps) {
         target === "seelie"
           ? "seelie-materials.good.json"
           : "genshin-personal-hub.good.json";
-      await downloadProtectedFile(`/api/good/export?target=${target}`, fileName);
+      await downloadPostFile(
+        "/api/good/export",
+        { target, accountState: rawState },
+        fileName
+      );
       setSuccessMsg(`Arquivo ${fileName} exportado com sucesso.`);
     } catch (err) {
       setErrorMsg(
@@ -77,6 +93,7 @@ export function GoodInteropBar({ onAccountUpdated }: GoodInteropBarProps) {
           payload: json,
           mode: "merge",
           dryRun: true,
+          currentState: rawState,
         }),
       });
       setPendingPayload(json);
@@ -95,6 +112,13 @@ export function GoodInteropBar({ onAccountUpdated }: GoodInteropBarProps) {
 
   async function handleCommitImport(mode: "merge" | "replace") {
     if (!pendingPayload) return;
+    if (!canAccessAccount) {
+      setErrorMsg(
+        "Entre com sua conta Google antes de salvar a importação GOOD no Firestore."
+      );
+      return;
+    }
+
     setBusy(true);
     setErrorMsg(null);
     try {
@@ -104,15 +128,16 @@ export function GoodInteropBar({ onAccountUpdated }: GoodInteropBarProps) {
           payload: pendingPayload,
           mode,
           dryRun: false,
+          currentState: rawState,
         }),
       });
-      onAccountUpdated(res.account);
+      await onPersistState(res.nextState, res.dirtyDocs);
       setPreview(null);
       setPendingPayload(null);
       setSuccessMsg(
         mode === "merge"
-          ? "Importação GOOD mesclada com a conta atual."
-          : "Importação GOOD aplicada (substituição concluída)."
+          ? "Importação GOOD mesclada e salva no Firestore."
+          : "Importação GOOD aplicada (substituição salva no Firestore)."
       );
     } catch (err) {
       setErrorMsg(
@@ -257,7 +282,7 @@ export function GoodInteropBar({ onAccountUpdated }: GoodInteropBarProps) {
           <div className="mt-3 flex flex-wrap gap-2">
             <button
               type="button"
-              disabled={busy}
+              disabled={busy || !canAccessAccount}
               onClick={() => handleCommitImport("merge")}
               className="rounded-md bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-500 disabled:opacity-50"
             >
@@ -265,7 +290,7 @@ export function GoodInteropBar({ onAccountUpdated }: GoodInteropBarProps) {
             </button>
             <button
               type="button"
-              disabled={busy}
+              disabled={busy || !canAccessAccount}
               onClick={() => handleCommitImport("replace")}
               className="rounded-md border border-rose-700 bg-rose-900/60 px-3 py-1.5 text-xs font-semibold text-rose-100 hover:bg-rose-800 disabled:opacity-50"
             >

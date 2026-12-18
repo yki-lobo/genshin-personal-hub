@@ -9,7 +9,7 @@ import type {
   GoodWeapon,
 } from "@/lib/schemas/good-firestore";
 import { getYattaIconUrl } from "@/lib/shared/good-key";
-import type { FullAccountState } from "./account-repository";
+import type { FullAccountState } from "@/lib/shared/account-state";
 import {
   getArtifactCatalogEntry,
   getCharacterCatalogEntry,

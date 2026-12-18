@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { Bot, Send, Zap } from "lucide-react";
+import type { FullAccountState } from "@/lib/shared/account-state";
 import { apiFetch } from "@/lib/client/api-client";
 import type { ClientAccountPayload } from "@/lib/client/types";
 
@@ -28,12 +29,14 @@ interface CoachChatResponse {
 }
 
 interface CoachChatPanelProps {
+  rawState: FullAccountState;
   account: ClientAccountPayload;
   coachModel: string;
   extractionModel: string;
 }
 
 export function CoachChatPanel({
+  rawState,
   account,
   coachModel,
   extractionModel,
@@ -46,6 +49,13 @@ export function CoachChatPanel({
   );
   const [sending, setSending] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
+  const effectiveSelectedChar =
+    account.characters.length === 0
+      ? selectedCharForWeapon
+      : account.characters.some((c) => c.namePt === selectedCharForWeapon)
+        ? selectedCharForWeapon
+        : account.characters[0]!.namePt;
 
   const activeGoalsCount = account.goals.filter((g) => g.active).length;
 
@@ -68,6 +78,7 @@ export function CoachChatPanel({
         body: JSON.stringify({
           messages: nextHistory.map((m) => ({ role: m.role, text: m.text })),
           fastMode,
+          accountState: rawState,
         }),
       });
 
@@ -149,7 +160,7 @@ export function CoachChatPanel({
         <div className="flex items-center gap-1 rounded-md border border-slate-700 bg-slate-950 p-1">
           {account.characters.length > 0 ? (
             <select
-              value={selectedCharForWeapon}
+              value={effectiveSelectedChar}
               onChange={(e) => setSelectedCharForWeapon(e.target.value)}
               className="rounded bg-slate-900 px-2 py-1 text-xs text-slate-200"
             >
@@ -162,7 +173,7 @@ export function CoachChatPanel({
           ) : (
             <input
               type="text"
-              value={selectedCharForWeapon}
+              value={effectiveSelectedChar}
               onChange={(e) => setSelectedCharForWeapon(e.target.value)}
               className="w-28 rounded bg-slate-900 px-2 py-1 text-xs text-slate-200"
             />
@@ -172,7 +183,7 @@ export function CoachChatPanel({
             disabled={sending}
             onClick={() =>
               sendMessage(
-                `Qual a melhor arma disponível na minha conta para ${selectedCharForWeapon}?`
+                `Qual a melhor arma disponível na minha conta para ${effectiveSelectedChar}?`
               )
             }
             className="rounded bg-slate-800 px-2.5 py-1 text-xs text-slate-100 hover:bg-slate-700 disabled:opacity-50"

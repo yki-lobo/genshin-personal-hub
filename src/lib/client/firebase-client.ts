@@ -44,6 +44,18 @@ export interface FirestoreErrorInfo {
   };
 }
 
+export class FirestoreClientError extends Error {
+  public readonly details: FirestoreErrorInfo;
+  public readonly code?: string;
+
+  constructor(message: string, details: FirestoreErrorInfo, code?: string) {
+    super(message);
+    this.name = "FirestoreClientError";
+    this.details = details;
+    this.code = code;
+  }
+}
+
 export class FirebaseSignInError extends Error {
   public readonly code?: string;
   public readonly requiresStandaloneTab: boolean;
@@ -98,8 +110,17 @@ export function handleFirestoreError(
 ): never {
   const auth = getFirebaseClientAuth();
   const u = auth?.currentUser;
+  const rawMessage = error instanceof Error ? error.message : String(error);
+  const code =
+    typeof error === "object" &&
+    error !== null &&
+    "code" in error &&
+    typeof (error as { code?: unknown }).code === "string"
+      ? (error as { code: string }).code
+      : undefined;
+
   const errInfo: FirestoreErrorInfo = {
-    error: error instanceof Error ? error.message : String(error),
+    error: rawMessage,
     operationType,
     path,
     authInfo: {
@@ -115,17 +136,29 @@ export function handleFirestoreError(
         })) ?? [],
     },
   };
+
   console.error("Firestore Error: ", JSON.stringify(errInfo));
-  throw new Error(JSON.stringify(errInfo));
+
+  const isPermissionDenied =
+    code === "permission-denied" ||
+    /missing or insufficient permissions/i.test(rawMessage);
+
+  const friendlyMessage = isPermissionDenied
+    ? `Permissão negada no Firestore ao acessar "${path ?? "coleção"}" (UID: ${u?.uid ?? "não autenticado"}). Confira se as regras de firestore.rules (match /users/{userId}/{document=**}) foram aplicadas no projeto Firebase.`
+    : `Erro no Firestore (${operationType}${path ? ` em ${path}` : ""}): ${rawMessage}`;
+
+  throw new FirestoreClientError(friendlyMessage, errInfo, code);
 }
 
 export async function testFirestoreConnection(user: User): Promise<void> {
+  const auth = getFirebaseClientAuth();
   const db = getFirebaseClientDb();
-  if (!db) return;
+  if (!auth?.currentUser || auth.currentUser.uid !== user.uid || !db) return;
 
-  const profilePath = `users/${user.uid}/state/profile`;
+  const uid = auth.currentUser.uid;
+  const profilePath = `users/${uid}/state/profile`;
   try {
-    await getDocFromServer(doc(db, "users", user.uid, "state", "profile"));
+    await getDocFromServer(doc(db, "users", uid, "state", "profile"));
   } catch (error) {
     const msg = error instanceof Error ? error.message : String(error);
     if (msg.toLowerCase().includes("the client is offline")) {
@@ -135,11 +168,7 @@ export async function testFirestoreConnection(user: User): Promise<void> {
       return;
     }
     if (msg.toLowerCase().includes("missing or insufficient permissions")) {
-      try {
-        handleFirestoreError(error, OperationType.GET, profilePath);
-      } catch {
-        // Apenas registra o diagnóstico estruturado sem quebrar a renderização inicial
-      }
+      handleFirestoreError(error, OperationType.GET, profilePath);
     }
   }
 }
@@ -153,16 +182,8 @@ export function subscribeAuthState(
     return () => {};
   }
 
-  let lastTestedUid: string | null = null;
   return onAuthStateChanged(auth, (user) => {
     cb(user);
-    if (user && lastTestedUid !== user.uid) {
-      lastTestedUid = user.uid;
-      void testFirestoreConnection(user);
-    }
-    if (!user) {
-      lastTestedUid = null;
-    }
   });
 }
 

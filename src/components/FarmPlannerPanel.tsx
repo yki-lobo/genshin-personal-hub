@@ -2,6 +2,8 @@
 
 import { useEffect, useState } from "react";
 import { Calendar, Plus, Trash2, CheckSquare, Square } from "lucide-react";
+import type { AccountMutation } from "@/lib/schemas/api";
+import type { FullAccountState } from "@/lib/shared/account-state";
 import { WEEKDAY_LABELS_PT, minAscensionForLevel } from "@/lib/shared/good-key";
 import { apiFetch } from "@/lib/client/api-client";
 import type {
@@ -13,25 +15,24 @@ import { CatalogPicker } from "./CatalogPicker";
 import { GameIcon } from "./GameIcon";
 
 interface FarmPlannerPanelProps {
+  rawState: FullAccountState;
   account: ClientAccountPayload;
-  onAccountUpdated: (next: ClientAccountPayload) => void;
   canAccessAccount: boolean;
-  authMode: "single-user" | "google";
   firebaseReady: boolean;
   onSignIn: () => void;
+  onMutateAccount: (mutation: AccountMutation) => Promise<ClientAccountPayload>;
 }
 
 export function FarmPlannerPanel({
+  rawState,
   account,
-  onAccountUpdated,
   canAccessAccount,
-  authMode,
   firebaseReady,
   onSignIn,
+  onMutateAccount,
 }: FarmPlannerPanelProps) {
   const [dayOfWeek, setDayOfWeek] = useState<number>(() => new Date().getDay());
   const [plan, setPlan] = useState<ClientFarmPlan | null>(null);
-  const [loadingPlan, setLoadingPlan] = useState(false);
   const [busy, setBusy] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
@@ -57,14 +58,18 @@ export function FarmPlannerPanel({
     }
 
     let cancelled = false;
-    apiFetch<{ plan: ClientFarmPlan }>(
-      `/api/planner/calculate?dayOfWeek=${dayOfWeek}`
-    )
+    apiFetch<{ plan: ClientFarmPlan }>("/api/planner/calculate", {
+      method: "POST",
+      body: JSON.stringify({
+        goals: rawState.goals.items,
+        materials: rawState.materials.items,
+        dayOfWeek,
+      }),
+    })
       .then((res) => {
         if (cancelled) return;
         setPlan(res.plan);
         setErrorMsg(null);
-        setLoadingPlan(false);
       })
       .catch((err) => {
         if (cancelled) return;
@@ -73,13 +78,17 @@ export function FarmPlannerPanel({
             ? err.message
             : "Erro ao calcular plano de farm."
         );
-        setLoadingPlan(false);
       });
 
     return () => {
       cancelled = true;
     };
-  }, [canAccessAccount, dayOfWeek, account.goals, account.materials]);
+  }, [
+    canAccessAccount,
+    dayOfWeek,
+    rawState.goals.items,
+    rawState.materials.items,
+  ]);
 
   function handleSelectTarget(item: CatalogItemOption) {
     setSelectedTarget(item);
@@ -111,18 +120,22 @@ export function FarmPlannerPanel({
   }
 
   async function handleAddGoal() {
-    if (!selectedTarget) return;
+    if (!selectedTarget || !canAccessAccount) return;
     setBusy(true);
     setErrorMsg(null);
     try {
+      const safeCurAsc = Math.max(
+        minAscensionForLevel(curLvl, goalType === "weapon"),
+        curAsc
+      );
       const goalPayload = {
         id: `goal_${goalType}_${selectedTarget.goodKey}_${Date.now()}`,
         type: goalType,
         key: selectedTarget.goodKey,
         currentLevel: curLvl,
         targetLevel: Math.max(curLvl, tgtLvl),
-        currentAscension: Math.max(minAscensionForLevel(curLvl, goalType === "weapon"), curAsc),
-        targetAscension: Math.max(curAsc, tgtAsc),
+        currentAscension: safeCurAsc,
+        targetAscension: Math.max(safeCurAsc, tgtAsc),
         ...(goalType === "character"
           ? {
               currentTalents: {
@@ -141,17 +154,10 @@ export function FarmPlannerPanel({
         active: true,
       };
 
-      const res = await apiFetch<{ account: ClientAccountPayload }>(
-        "/api/account",
-        {
-          method: "PATCH",
-          body: JSON.stringify({
-            action: "upsert_goal",
-            goal: goalPayload,
-          }),
-        }
-      );
-      onAccountUpdated(res.account);
+      await onMutateAccount({
+        action: "upsert_goal",
+        goal: goalPayload,
+      });
       setSelectedTarget(null);
     } catch (err) {
       setErrorMsg(
@@ -164,62 +170,58 @@ export function FarmPlannerPanel({
 
   async function toggleGoalActive(goalId: string) {
     const target = account.goals.find((g) => g.id === goalId);
-    if (!target) return;
+    if (!target || !canAccessAccount) return;
     setBusy(true);
+    setErrorMsg(null);
     try {
       const { namePt, iconUrl, ...rawGoal } = target;
       void namePt;
       void iconUrl;
-      const res = await apiFetch<{ account: ClientAccountPayload }>(
-        "/api/account",
-        {
-          method: "PATCH",
-          body: JSON.stringify({
-            action: "upsert_goal",
-            goal: { ...rawGoal, active: !rawGoal.active },
-          }),
-        }
+      await onMutateAccount({
+        action: "upsert_goal",
+        goal: { ...rawGoal, active: !rawGoal.active },
+      });
+    } catch (err) {
+      setErrorMsg(
+        err instanceof Error ? err.message : "Erro ao atualizar status da meta."
       );
-      onAccountUpdated(res.account);
     } finally {
       setBusy(false);
     }
   }
 
   async function deleteGoal(goalId: string) {
+    if (!canAccessAccount) return;
     setBusy(true);
+    setErrorMsg(null);
     try {
-      const res = await apiFetch<{ account: ClientAccountPayload }>(
-        "/api/account",
-        {
-          method: "PATCH",
-          body: JSON.stringify({
-            action: "delete_goal",
-            id: goalId,
-          }),
-        }
+      await onMutateAccount({
+        action: "delete_goal",
+        id: goalId,
+      });
+    } catch (err) {
+      setErrorMsg(
+        err instanceof Error ? err.message : "Erro ao excluir meta."
       );
-      onAccountUpdated(res.account);
     } finally {
       setBusy(false);
     }
   }
 
   async function updateMaterialStock(goodKey: string, count: number) {
+    if (!canAccessAccount) return;
     setBusy(true);
+    setErrorMsg(null);
     try {
-      const res = await apiFetch<{ account: ClientAccountPayload }>(
-        "/api/account",
-        {
-          method: "PATCH",
-          body: JSON.stringify({
-            action: "set_material",
-            key: goodKey,
-            count: Math.max(0, count),
-          }),
-        }
+      await onMutateAccount({
+        action: "set_material",
+        key: goodKey,
+        count: Math.max(0, count),
+      });
+    } catch (err) {
+      setErrorMsg(
+        err instanceof Error ? err.message : "Erro ao atualizar material."
       );
-      onAccountUpdated(res.account);
     } finally {
       setBusy(false);
     }
@@ -264,26 +266,23 @@ export function FarmPlannerPanel({
         {!canAccessAccount ? (
           <div className="mt-4 rounded-md border border-slate-800 bg-slate-950 p-4 text-center text-xs text-slate-300">
             <p>
-              {authMode === "google"
-                ? "Entre com sua conta Google para carregar suas metas e calcular os materiais faltantes e domínios abertos de hoje."
-                : "Configure o Firestore para carregar suas metas e calcular os materiais faltantes."}
+              Entre com sua conta Google para carregar suas metas e calcular os
+              materiais faltantes e domínios abertos de hoje.
             </p>
-            {authMode === "google" && (
-              <button
-                type="button"
-                disabled={!firebaseReady}
-                onClick={onSignIn}
-                className="mt-3 rounded-md bg-amber-600 px-3 py-1.5 font-semibold text-white hover:bg-amber-500 disabled:opacity-50"
-              >
-                {firebaseReady
-                  ? "Entrar com Google"
-                  : "Aguardando firebase-applet-config.json"}
-              </button>
-            )}
+            <button
+              type="button"
+              disabled={!firebaseReady}
+              onClick={onSignIn}
+              className="mt-3 rounded-md bg-amber-600 px-3 py-1.5 font-semibold text-white hover:bg-amber-500 disabled:opacity-50"
+            >
+              {firebaseReady
+                ? "Entrar com Google"
+                : "Aguardando firebase-applet-config.json"}
+            </button>
           </div>
-        ) : loadingPlan && !plan ? (
+        ) : !plan ? (
           <p className="mt-4 text-xs text-slate-400">Calculando custos...</p>
-        ) : plan ? (
+        ) : (
           <div className="mt-4 space-y-4">
             {plan.activeGoalsCount === 0 ? (
               <p className="rounded border border-slate-800 bg-slate-950 p-4 text-center text-xs text-slate-400">
@@ -385,7 +384,7 @@ export function FarmPlannerPanel({
               </>
             )}
           </div>
-        ) : null}
+        )}
       </section>
 
       {/* METAS DE ASCENSAO */}
@@ -619,7 +618,7 @@ export function FarmPlannerPanel({
         </div>
 
         {/* TABELA COMPLETA DE DEFICIT */}
-        {plan && plan.materials.length > 0 && (
+        {canAccessAccount && plan && plan.materials.length > 0 && (
           <div className="mt-4 overflow-x-auto">
             <h4 className="mb-2 text-xs font-semibold text-slate-300">
               Resumo Completo de Materiais Necessários
