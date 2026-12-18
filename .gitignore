@@ -1,0 +1,25 @@
+# Dependencias e build Next.js
+node_modules/
+.next/
+out/
+dist/
+
+# Variaveis de ambiente e segredos locais
+.env
+.env.local
+.env.*.local
+*.pem
+*service-account*.json
+firebase-adminsdk-*.json
+
+# Testes e logs
+coverage/
+*.tsbuildinfo
+next-env.d.ts
+*.log
+npm-debug.log*
+
+# Sistema e IDE
+.DS_Store
+.vercel/
+.firebase/
