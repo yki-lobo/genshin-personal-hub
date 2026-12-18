@@ -15,11 +15,19 @@ import { GameIcon } from "./GameIcon";
 interface FarmPlannerPanelProps {
   account: ClientAccountPayload;
   onAccountUpdated: (next: ClientAccountPayload) => void;
+  canAccessAccount: boolean;
+  authMode: "single-user" | "google";
+  firebaseReady: boolean;
+  onSignIn: () => void;
 }
 
 export function FarmPlannerPanel({
   account,
   onAccountUpdated,
+  canAccessAccount,
+  authMode,
+  firebaseReady,
+  onSignIn,
 }: FarmPlannerPanelProps) {
   const [dayOfWeek, setDayOfWeek] = useState<number>(() => new Date().getDay());
   const [plan, setPlan] = useState<ClientFarmPlan | null>(null);
@@ -44,6 +52,10 @@ export function FarmPlannerPanel({
   const [priority, setPriority] = useState(1);
 
   useEffect(() => {
+    if (!canAccessAccount) {
+      return;
+    }
+
     let cancelled = false;
     apiFetch<{ plan: ClientFarmPlan }>(
       `/api/planner/calculate?dayOfWeek=${dayOfWeek}`
@@ -67,7 +79,7 @@ export function FarmPlannerPanel({
     return () => {
       cancelled = true;
     };
-  }, [dayOfWeek, account.goals, account.materials]);
+  }, [canAccessAccount, dayOfWeek, account.goals, account.materials]);
 
   function handleSelectTarget(item: CatalogItemOption) {
     setSelectedTarget(item);
@@ -249,7 +261,27 @@ export function FarmPlannerPanel({
           </div>
         )}
 
-        {loadingPlan && !plan ? (
+        {!canAccessAccount ? (
+          <div className="mt-4 rounded-md border border-slate-800 bg-slate-950 p-4 text-center text-xs text-slate-300">
+            <p>
+              {authMode === "google"
+                ? "Entre com sua conta Google para carregar suas metas e calcular os materiais faltantes e domínios abertos de hoje."
+                : "Configure o Firestore para carregar suas metas e calcular os materiais faltantes."}
+            </p>
+            {authMode === "google" && (
+              <button
+                type="button"
+                disabled={!firebaseReady}
+                onClick={onSignIn}
+                className="mt-3 rounded-md bg-amber-600 px-3 py-1.5 font-semibold text-white hover:bg-amber-500 disabled:opacity-50"
+              >
+                {firebaseReady
+                  ? "Entrar com Google"
+                  : "Aguardando firebase-applet-config.json"}
+              </button>
+            )}
+          </div>
+        ) : loadingPlan && !plan ? (
           <p className="mt-4 text-xs text-slate-400">Calculando custos...</p>
         ) : plan ? (
           <div className="mt-4 space-y-4">
@@ -527,7 +559,7 @@ export function FarmPlannerPanel({
 
               <button
                 type="button"
-                disabled={busy}
+                disabled={busy || !canAccessAccount}
                 onClick={handleAddGoal}
                 className="inline-flex items-center gap-1 rounded-md bg-emerald-600 px-3 py-1.5 font-semibold text-white hover:bg-emerald-500 disabled:opacity-50"
               >
@@ -548,9 +580,9 @@ export function FarmPlannerPanel({
               <div className="flex items-center gap-2.5">
                 <button
                   type="button"
-                  disabled={busy}
+                  disabled={busy || !canAccessAccount}
                   onClick={() => toggleGoalActive(g.id)}
-                  className="text-slate-300 hover:text-amber-400"
+                  className="text-slate-300 hover:text-amber-400 disabled:opacity-50"
                   title={g.active ? "Desativar meta" : "Ativar meta"}
                 >
                   {g.active ? (
@@ -576,9 +608,9 @@ export function FarmPlannerPanel({
 
               <button
                 type="button"
-                disabled={busy}
+                disabled={busy || !canAccessAccount}
                 onClick={() => deleteGoal(g.id)}
-                className="rounded p-1 text-slate-500 hover:bg-slate-800 hover:text-rose-400"
+                className="rounded p-1 text-slate-500 hover:bg-slate-800 hover:text-rose-400 disabled:opacity-50"
               >
                 <Trash2 className="h-3.5 w-3.5" />
               </button>

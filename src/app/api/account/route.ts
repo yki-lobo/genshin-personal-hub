@@ -18,7 +18,7 @@ export const dynamic = "force-dynamic";
 export async function GET(request: Request) {
   try {
     const user = await resolveRequestUser(request);
-    const state = await getFullAccountState(user.userId);
+    const state = await getFullAccountState(user);
     return NextResponse.json({
       userId: user.userId,
       authMode: user.mode,
@@ -35,12 +35,12 @@ export async function PATCH(request: Request) {
     const body = (await request.json()) as unknown;
     const mutation = AccountMutationSchema.parse(body);
 
-    const state = await getFullAccountState(user.userId);
+    const state = await getFullAccountState(user);
     const now = Date.now();
 
     switch (mutation.action) {
       case "update_profile": {
-        await saveProfile(user.userId, {
+        await saveProfile(user, {
           ...state.profile,
           ...mutation.patch,
           updatedAt: now,
@@ -56,7 +56,7 @@ export async function PATCH(request: Request) {
             updatedAt: now,
           },
         };
-        await saveRoster(user.userId, {
+        await saveRoster(user, {
           ...state.roster,
           characters: nextChars,
           updatedAt: now,
@@ -66,7 +66,7 @@ export async function PATCH(request: Request) {
       case "delete_character": {
         const nextChars = { ...state.roster.characters };
         delete nextChars[mutation.key];
-        await saveRoster(user.userId, {
+        await saveRoster(user, {
           ...state.roster,
           characters: nextChars,
           updatedAt: now,
@@ -82,7 +82,7 @@ export async function PATCH(request: Request) {
             updatedAt: now,
           },
         };
-        await saveRoster(user.userId, {
+        await saveRoster(user, {
           ...state.roster,
           weapons: nextWeapons,
           updatedAt: now,
@@ -92,7 +92,7 @@ export async function PATCH(request: Request) {
       case "delete_weapon": {
         const nextWeapons = { ...state.roster.weapons };
         delete nextWeapons[mutation.id];
-        await saveRoster(user.userId, {
+        await saveRoster(user, {
           ...state.roster,
           weapons: nextWeapons,
           updatedAt: now,
@@ -109,7 +109,7 @@ export async function PATCH(request: Request) {
           },
         };
         await saveArtifacts(
-          user.userId,
+          user,
           nextArtifacts,
           state.artifactBucketCount
         );
@@ -119,7 +119,7 @@ export async function PATCH(request: Request) {
         const nextArtifacts = { ...state.artifacts };
         delete nextArtifacts[mutation.id];
         await saveArtifacts(
-          user.userId,
+          user,
           nextArtifacts,
           state.artifactBucketCount
         );
@@ -132,7 +132,7 @@ export async function PATCH(request: Request) {
         } else {
           nextItems[mutation.key] = mutation.count;
         }
-        await saveMaterials(user.userId, nextItems);
+        await saveMaterials(user, nextItems);
         break;
       }
       case "upsert_goal": {
@@ -145,17 +145,17 @@ export async function PATCH(request: Request) {
         } else {
           nextGoals.push(mutation.goal);
         }
-        await saveGoals(user.userId, nextGoals);
+        await saveGoals(user, nextGoals);
         break;
       }
       case "delete_goal": {
         const nextGoals = state.goals.items.filter((g) => g.id !== mutation.id);
-        await saveGoals(user.userId, nextGoals);
+        await saveGoals(user, nextGoals);
         break;
       }
     }
 
-    const updated = await getFullAccountState(user.userId);
+    const updated = await getFullAccountState(user);
     return NextResponse.json({
       ok: true,
       account: hydrateAccountForClient(updated),

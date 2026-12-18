@@ -33,7 +33,7 @@ export async function POST(request: Request) {
     const body = (await request.json()) as unknown;
     const { uid } = EnkaSyncRequestSchema.parse(body);
 
-    const existingProfile = await getProfile(user.userId);
+    const existingProfile = await getProfile(user);
     const now = Date.now();
 
     // Verifica trava de TTL persistida no Firestore antes de consultar a Enka
@@ -116,7 +116,7 @@ export async function POST(request: Request) {
     const syncTimestamp = Date.now();
     const nextEnkaFetchAt = syncTimestamp + ttlSeconds * 1000;
 
-    const updatedProfile = await saveProfile(user.userId, {
+    const updatedProfile = await saveProfile(user, {
       ...existingProfile,
       uid,
       nickname: enkaData.playerInfo?.nickname ?? existingProfile.nickname,
@@ -133,7 +133,7 @@ export async function POST(request: Request) {
 
     const avatarList = enkaData.avatarInfoList ?? [];
     if (avatarList.length === 0) {
-      const fullState = await getFullAccountState(user.userId);
+      const fullState = await getFullAccountState(user);
       return NextResponse.json({
         ok: true,
         showcaseHidden: true,
@@ -154,8 +154,8 @@ export async function POST(request: Request) {
 
     const [store, currentRoster, currentArtifacts] = await Promise.all([
       getEnkaStore(),
-      getRoster(user.userId),
-      getArtifacts(user.userId),
+      getRoster(user),
+      getArtifacts(user),
     ]);
 
     const translated = translateEnkaShowcase(enkaData, store, syncTimestamp);
@@ -167,19 +167,19 @@ export async function POST(request: Request) {
     );
 
     await Promise.all([
-      saveRoster(user.userId, {
+      saveRoster(user, {
         characters: merged.characters,
         weapons: merged.weapons,
         updatedAt: syncTimestamp,
       }),
       saveArtifacts(
-        user.userId,
+        user,
         merged.artifacts,
         currentArtifacts.bucketCount
       ),
     ]);
 
-    const fullState = await getFullAccountState(user.userId);
+    const fullState = await getFullAccountState(user);
 
     return NextResponse.json({
       ok: true,

@@ -16,7 +16,7 @@ export async function GET(request: Request) {
     const { searchParams } = new URL(request.url);
     const target = searchParams.get("target") === "seelie" ? "seelie" : "full";
 
-    const state = await getFullAccountState(user.userId);
+    const state = await getFullAccountState(user);
 
     if (target === "seelie") {
       const seeliePayload = GoodExportSeelieMaterialsSchema.parse({

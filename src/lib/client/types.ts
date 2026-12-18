@@ -11,6 +11,9 @@ export interface HealthStatus {
   authMode: "single-user" | "google";
   singleUserId: string | null;
   firestoreConfigured: boolean;
+  firestoreMode: "emulator" | "rest-user-token" | "admin-sdk" | "unconfigured";
+  firestoreDatabaseId: string;
+  hasAppletConfig: boolean;
   geminiConfigured: boolean;
   extractionModel: string;
   coachModel: string;

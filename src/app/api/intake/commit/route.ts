@@ -19,7 +19,7 @@ export async function POST(request: Request) {
     const body = (await request.json()) as unknown;
     const payload = IntakeCommitRequestSchema.parse(body);
 
-    const state = await getFullAccountState(user.userId);
+    const state = await getFullAccountState(user);
     const now = Date.now();
 
     const nextChars = { ...state.roster.characters };
@@ -61,7 +61,7 @@ export async function POST(request: Request) {
     const promises: Promise<unknown>[] = [];
     if (payload.characters.length > 0 || payload.weapons.length > 0) {
       promises.push(
-        saveRoster(user.userId, {
+        saveRoster(user, {
           characters: nextChars,
           weapons: nextWeapons,
           updatedAt: now,
@@ -70,16 +70,16 @@ export async function POST(request: Request) {
     }
     if (payload.artifacts.length > 0) {
       promises.push(
-        saveArtifacts(user.userId, nextArtifacts, state.artifactBucketCount)
+        saveArtifacts(user, nextArtifacts, state.artifactBucketCount)
       );
     }
     if (payload.materials.length > 0) {
-      promises.push(saveMaterials(user.userId, nextMaterials));
+      promises.push(saveMaterials(user, nextMaterials));
     }
 
     await Promise.all(promises);
 
-    const updated = await getFullAccountState(user.userId);
+    const updated = await getFullAccountState(user);
     return NextResponse.json({
       ok: true,
       committed: {

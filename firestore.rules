@@ -4,13 +4,14 @@ rules_version = '2';
 // Assumed Data Model — Genshin Personal Hub (MVP Phase 1)
 // ===============================================================
 //
-// Database: (default)
+// Database: (default) or configured named Firestore database
 // All persistent user state lives exclusively in compact documents
-// under `users/{userId}/state/{docId}` where `{userId}` is the
-// authenticated Firebase Auth UID.
+// under `users/{userId}/state/{docId}` where `{userId}` is a valid
+// Firebase Auth UID (1..128 chars matching ^[A-Za-z0-9_.:-]+$)
+// belonging to an authenticated user with verified email.
 //
 // 1. Document: users/{userId}/state/profile
-//    - uid: string (optional, Genshin Impact UID matching ^([6789][0-9]{8}|18[0-9]{8})$)
+//    - uid: string (optional, Genshin Impact UID matching ^([6789][0-9]{8}|18[0-9]{8})$, size 9..10)
 //    - nickname: string (required, size 0..100)
 //    - signature: string (required, size 0..500)
 //    - adventureRank: int (required, 1..60)
@@ -19,36 +20,36 @@ rules_version = '2';
 //    - lastEnkaSync: int | null (required, null or int >= 0)
 //    - nextEnkaFetchAt: int | null (required, null or int >= 0)
 //    - notes: string (required, size 0..20000)
-//    - updatedAt: int (required, int >= 0)
+//    - updatedAt: int (required, 0 <= updatedAt <= request.time.toMillis() + 300000)
 //
 // 2. Document: users/{userId}/state/roster
 //    - characters: map<GoodKey, GoodCharacter> (required, map size <= 300)
 //    - weapons: map<string, GoodWeapon> (required, map size <= 2500)
-//    - updatedAt: int (required, int >= 0)
+//    - updatedAt: int (required, 0 <= updatedAt <= request.time.toMillis() + 300000)
 //
 // 3. Document: users/{userId}/state/materials
 //    - items: map<GoodKey, int>=0> (required, map size <= 2000)
-//    - updatedAt: int (required, int >= 0)
+//    - updatedAt: int (required, 0 <= updatedAt <= request.time.toMillis() + 300000)
 //
 // 4. Document: users/{userId}/state/goals
 //    - items: list<GoalItem> (required, list size <= 200)
-//    - updatedAt: int (required, int >= 0)
+//    - updatedAt: int (required, 0 <= updatedAt <= request.time.toMillis() + 300000)
 //
-// 5. Document: users/{userId}/state/{docId} (docId matching ^artifacts_[0-9]+$)
+// 5. Document: users/{userId}/state/{docId} (docId matching ^artifacts_(0|[1-9]|[1-9][0-9]|100)$)
 //    - bucketIndex: int (required, 0..100; must equal suffix in docId)
 //    - items: map<string, GoodArtifact> (required, map size <= 3000)
-//    - updatedAt: int (required, int >= 0)
+//    - updatedAt: int (required, 0 <= updatedAt <= request.time.toMillis() + 300000)
 //
 // ===============================================================
-// Access Matrix
+// Access Matrix (Aligned with zero-private-key Firestore REST API v1)
 // ===============================================================
 // - users/{userId}/state/{docId}:
-//     get:    owner only (request.auth != null && request.auth.uid == userId) for allowed docIds
-//     list:   owner only (request.auth != null && request.auth.uid == userId)
-//     create: owner only + strict per-doc schema/type/bounds validator
-//     update: owner only + strict per-doc schema/type/bounds validator
-//     delete: owner only for allowed docIds
-// - All other paths (including users/{userId}, other subcollections, and root collections):
+//     get:    verified owner (isOwner(userId) && isValidUserId(userId)) for allowed docIds
+//     list:   verified owner (isOwner(userId) && isValidUserId(userId))
+//     create: verified owner + strict hasAll/hasOnly schema/type/bounds/timestamp validator
+//     update: verified owner + strict hasAll/hasOnly schema/type/bounds/timestamp validator
+//     delete: verified owner for allowed docIds
+// - All other paths (including users/{userId}, nested subcollections, and root collections):
 //     DENY ALL (default deny)
 // ===============================================================
 
@@ -64,7 +65,17 @@ service cloud.firestore {
     }
 
     function isOwner(userId) {
-      return isAuthenticated() && request.auth.uid == userId;
+      return isAuthenticated()
+        && request.auth.uid == userId
+        && 'email_verified' in request.auth.token
+        && request.auth.token.email_verified == true;
+    }
+
+    function isValidUserId(userId) {
+      return userId is string
+        && userId.size() >= 1
+        && userId.size() <= 128
+        && userId.matches('^[A-Za-z0-9_.:-]+$');
     }
 
     function hasRequiredFields(data, fields) {
@@ -76,7 +87,9 @@ service cloud.firestore {
     }
 
     function isTimestampMs(value) {
-      return value is int && value >= 0;
+      return value is int
+        && value >= 0
+        && value <= request.time.toMillis() + 300000;
     }
 
     function isNullableTimestampMs(value) {
@@ -84,11 +97,14 @@ service cloud.firestore {
     }
 
     function isValidGenshinUid(uid) {
-      return uid is string && uid.matches('^([6789][0-9]{8}|18[0-9]{8})$');
+      return uid is string
+        && uid.size() >= 9
+        && uid.size() <= 10
+        && uid.matches('^([6789][0-9]{8}|18[0-9]{8})$');
     }
 
     function isArtifactBucketDocId(docId) {
-      return docId.matches('^artifacts_[0-9]+$');
+      return docId.matches('^artifacts_(0|[1-9]|[1-9][0-9]|100)$');
     }
 
     // ===============================================================
@@ -187,35 +203,42 @@ service cloud.firestore {
     // ===============================================================
 
     match /users/{userId}/state/profile {
-      allow read, delete: if isOwner(userId);
+      allow read, delete: if isOwner(userId) && isValidUserId(userId);
       allow create, update: if isOwner(userId)
+        && isValidUserId(userId)
         && isValidProfileDoc(request.resource.data);
     }
 
     match /users/{userId}/state/roster {
-      allow read, delete: if isOwner(userId);
+      allow read, delete: if isOwner(userId) && isValidUserId(userId);
       allow create, update: if isOwner(userId)
+        && isValidUserId(userId)
         && isValidRosterDoc(request.resource.data);
     }
 
     match /users/{userId}/state/materials {
-      allow read, delete: if isOwner(userId);
+      allow read, delete: if isOwner(userId) && isValidUserId(userId);
       allow create, update: if isOwner(userId)
+        && isValidUserId(userId)
         && isValidMaterialsDoc(request.resource.data);
     }
 
     match /users/{userId}/state/goals {
-      allow read, delete: if isOwner(userId);
+      allow read, delete: if isOwner(userId) && isValidUserId(userId);
       allow create, update: if isOwner(userId)
+        && isValidUserId(userId)
         && isValidGoalsDoc(request.resource.data);
     }
 
     match /users/{userId}/state/{docId} {
-      // Allow listing the owner's own state collection (required for full-state queries)
-      allow list: if isOwner(userId);
-      // Restrict single-doc get, delete, create, and update strictly to valid artifact buckets
-      allow get, delete: if isOwner(userId) && isArtifactBucketDocId(docId);
+      // Allow listing the verified owner's own state collection (required for full-state REST/SDK queries)
+      allow list: if isOwner(userId) && isValidUserId(userId);
+      // Restrict single-doc get, delete, create, and update strictly to valid artifact buckets (0..100)
+      allow get, delete: if isOwner(userId)
+        && isValidUserId(userId)
+        && isArtifactBucketDocId(docId);
       allow create, update: if isOwner(userId)
+        && isValidUserId(userId)
         && isArtifactBucketDocId(docId)
         && isValidArtifactsBucketDoc(request.resource.data, docId);
     }

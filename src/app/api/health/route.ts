@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { hasProvisionedAppletConfig } from "@/lib/shared/firebase-config";
 import {
   getCoachModel,
   getExtractionModel,
@@ -6,7 +7,11 @@ import {
   getSingleUserId,
   isSingleUserMode,
 } from "@/lib/server/env";
-import { isFirestoreConfigured } from "@/lib/server/firebase-admin";
+import {
+  getConfiguredDatabaseId,
+  getFirestoreBackendMode,
+  isFirestoreConfigured,
+} from "@/lib/server/firebase-admin";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -29,6 +34,9 @@ export async function GET() {
     authMode: isSingleUserMode() ? "single-user" : "google",
     singleUserId: isSingleUserMode() ? getSingleUserId() : null,
     firestoreConfigured: isFirestoreConfigured(),
+    firestoreMode: getFirestoreBackendMode(),
+    firestoreDatabaseId: getConfiguredDatabaseId(),
+    hasAppletConfig: hasProvisionedAppletConfig(),
     geminiConfigured: Boolean(getGeminiApiKey()),
     extractionModel,
     coachModel,

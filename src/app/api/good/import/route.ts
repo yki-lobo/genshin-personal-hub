@@ -35,7 +35,7 @@ export async function POST(request: Request) {
     const req = GoodImportRequestSchema.parse(body);
 
     const parsedGood = GoodExportFullSchema.parse(req.payload);
-    const current = await getFullAccountState(user.userId);
+    const current = await getFullAccountState(user);
 
     const importedCounts = {
       characters: parsedGood.characters?.length ?? 0,
@@ -144,16 +144,16 @@ export async function POST(request: Request) {
     }
 
     await Promise.all([
-      saveRoster(user.userId, {
+      saveRoster(user, {
         characters: nextChars,
         weapons: nextWeapons,
         updatedAt: now,
       }),
-      saveArtifacts(user.userId, nextArtifacts, current.artifactBucketCount),
-      saveMaterials(user.userId, nextMaterials),
+      saveArtifacts(user, nextArtifacts, current.artifactBucketCount),
+      saveMaterials(user, nextMaterials),
     ]);
 
-    const updated = await getFullAccountState(user.userId);
+    const updated = await getFullAccountState(user);
     return NextResponse.json({
       ok: true,
       dryRun: false,

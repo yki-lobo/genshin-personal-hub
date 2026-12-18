@@ -17,7 +17,7 @@ export async function POST(request: Request) {
 
     const [geminiResult, accountState] = await Promise.all([
       extractGameEntitiesWithGemini(input),
-      getFullAccountState(user.userId),
+      getFullAccountState(user),
     ]);
 
     // Regra HITL obrigatória: apenas prepara o rascunho normalizado para revisão; nunca persiste aqui.

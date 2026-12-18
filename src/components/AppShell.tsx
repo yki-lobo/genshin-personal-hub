@@ -11,9 +11,11 @@ import {
   LogOut,
   AlertCircle,
   Shield,
+  ExternalLink,
 } from "lucide-react";
 import { apiFetch } from "@/lib/client/api-client";
 import {
+  FirebaseSignInError,
   isFirebaseClientConfigured,
   signInWithGoogleClient,
   signOutClient,
@@ -59,6 +61,7 @@ export function AppShell() {
   const [account, setAccount] = useState<ClientAccountPayload>(EMPTY_ACCOUNT);
   const [loadingAccount, setLoadingAccount] = useState(false);
   const [accountError, setAccountError] = useState<string | null>(null);
+  const [needsStandaloneTab, setNeedsStandaloneTab] = useState(false);
 
   useEffect(() => {
     let active = true;
@@ -74,6 +77,9 @@ export function AppShell() {
       if (!active) return;
       setFirebaseUser(u);
       setAuthReady(true);
+      if (u) {
+        setNeedsStandaloneTab(false);
+      }
     });
 
     return () => {
@@ -112,31 +118,45 @@ export function AppShell() {
 
   async function handleGoogleLogin() {
     setAccountError(null);
+    setNeedsStandaloneTab(false);
     try {
       await signInWithGoogleClient();
     } catch (err) {
+      if (err instanceof FirebaseSignInError) {
+        setNeedsStandaloneTab(err.requiresStandaloneTab);
+      }
       setAccountError(
         err instanceof Error ? err.message : "Falha ao autenticar com Google."
       );
     }
   }
 
-  const canAccessAccount =
+  const canAccessAccount = Boolean(
     health &&
-    health.firestoreConfigured &&
-    (health.authMode === "single-user" || Boolean(firebaseUser));
+      health.firestoreConfigured &&
+      (health.authMode === "single-user" || Boolean(firebaseUser))
+  );
+
+  const firestoreModeLabel =
+    health?.firestoreMode === "rest-user-token"
+      ? `REST (${health.firestoreDatabaseId})`
+      : health?.firestoreMode === "admin-sdk"
+        ? `Admin (${health.firestoreDatabaseId})`
+        : health?.firestoreMode === "emulator"
+          ? "Emulador"
+          : "Não configurado";
 
   return (
     <div className="min-h-screen bg-slate-950 text-slate-100">
       <header className="border-b border-slate-800 bg-slate-900/90">
         <div className="mx-auto flex max-w-7xl flex-col gap-3 px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
           <div>
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               <Shield className="h-5 w-5 text-amber-400" />
               <h1 className="text-lg font-bold tracking-tight text-slate-50">
                 Genshin Personal Hub
               </h1>
-              <span className="rounded bg-emerald-950 px-2 py-0.5 text-[10px] font-semibold uppercase text-emerald-300 border border-emerald-800">
+              <span className="rounded border border-emerald-800 bg-emerald-950 px-2 py-0.5 text-[10px] font-semibold uppercase text-emerald-300">
                 MVP Fase 1 · ToS-Safe
               </span>
             </div>
@@ -155,6 +175,8 @@ export function AppShell() {
                     ? `Single-User (${health.singleUserId})`
                     : "Google Sign-In"}
                 </strong>
+                {" · "}
+                <span className="text-slate-400">{firestoreModeLabel}</span>
               </span>
             )}
 
@@ -190,8 +212,8 @@ export function AppShell() {
           </div>
         </div>
 
-        {/* NAVEGACAO MOBILE-FIRST */}
-        <nav className="mx-auto flex max-w-7xl gap-1 overflow-x-auto px-4 pb-2">
+        {/* NAVEGACAO MOBILE-FIRST: grade 2x2 no celular e barra horizontal em telas maiores */}
+        <nav className="mx-auto grid max-w-7xl grid-cols-2 gap-1.5 px-4 pb-2.5 sm:flex sm:flex-row sm:gap-1">
           {(
             [
               ["account", "Conta & Enka", LayoutGrid],
@@ -204,14 +226,14 @@ export function AppShell() {
               key={id}
               type="button"
               onClick={() => setActiveTab(id)}
-              className={`inline-flex shrink-0 items-center gap-1.5 rounded-md px-3 py-2 text-xs font-semibold ${
+              className={`inline-flex items-center justify-center gap-1.5 rounded-md px-3 py-2 text-xs font-semibold sm:justify-start ${
                 activeTab === id
                   ? "bg-amber-600 text-white"
-                  : "text-slate-300 hover:bg-slate-800"
+                  : "bg-slate-800/40 text-slate-300 hover:bg-slate-800 sm:bg-transparent"
               }`}
             >
-              <Icon className="h-4 w-4" />
-              {label}
+              <Icon className="h-4 w-4 shrink-0" />
+              <span className="truncate">{label}</span>
             </button>
           ))}
         </nav>
@@ -219,40 +241,43 @@ export function AppShell() {
 
       <main className="mx-auto max-w-7xl space-y-4 px-4 py-4">
         {/* DIAGNOSTICO DE AMBIENTE */}
-        {health && (!health.firestoreConfigured || !health.geminiConfigured || health.modelConfigError) && (
-          <div className="rounded-lg border border-amber-700/70 bg-amber-950/30 p-3 text-xs text-amber-100">
-            <div className="flex items-start gap-2">
-              <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-amber-400" />
-              <div className="space-y-1">
-                <div className="font-semibold">
-                  Configuração pendente no <code>.env.local</code>:
+        {health &&
+          (!health.firestoreConfigured ||
+            !health.geminiConfigured ||
+            health.modelConfigError) && (
+            <div className="rounded-lg border border-amber-700/70 bg-amber-950/30 p-3 text-xs text-amber-100">
+              <div className="flex items-start gap-2">
+                <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-amber-400" />
+                <div className="space-y-1">
+                  <div className="font-semibold">Configuração de ambiente:</div>
+                  {!health.firestoreConfigured && (
+                    <div>
+                      • <strong>Firebase / Firestore:</strong> aguarde o
+                      provisionamento automático de{" "}
+                      <code>firebase-applet-config.json</code> ou defina{" "}
+                      <code>NEXT_PUBLIC_FIREBASE_*</code> no{" "}
+                      <code>.env.local</code> (para modo local single-user,
+                      configure Admin SDK ou <code>FIRESTORE_EMULATOR_HOST</code>
+                      ).
+                    </div>
+                  )}
+                  {!health.geminiConfigured && (
+                    <div>
+                      • <strong>Gemini API:</strong> defina{" "}
+                      <code>GEMINI_API_KEY</code> no ambiente para habilitar o
+                      Scanner Multimodal e o Coach IA.
+                    </div>
+                  )}
+                  {health.modelConfigError && (
+                    <div className="text-rose-300">
+                      • <strong>Erro de modelo:</strong>{" "}
+                      {health.modelConfigError}
+                    </div>
+                  )}
                 </div>
-                {!health.firestoreConfigured && (
-                  <div>
-                    • <strong>Firestore Admin:</strong> defina{" "}
-                    <code>FIREBASE_PROJECT_ID</code>,{" "}
-                    <code>FIREBASE_CLIENT_EMAIL</code> e{" "}
-                    <code>FIREBASE_PRIVATE_KEY</code> (ou{" "}
-                    <code>FIRESTORE_EMULATOR_HOST</code>) para ler/gravar em{" "}
-                    <code>users/&#123;userId&#125;/state/*</code>.
-                  </div>
-                )}
-                {!health.geminiConfigured && (
-                  <div>
-                    • <strong>Gemini API:</strong> defina{" "}
-                    <code>GEMINI_API_KEY</code> para habilitar o Scanner
-                    Multimodal e o Coach IA.
-                  </div>
-                )}
-                {health.modelConfigError && (
-                  <div className="text-rose-300">
-                    • <strong>Erro de modelo:</strong> {health.modelConfigError}
-                  </div>
-                )}
               </div>
             </div>
-          </div>
-        )}
+          )}
 
         {health?.authMode === "google" && !firebaseUser && (
           <div className="rounded-lg border border-slate-800 bg-slate-900 p-6 text-center">
@@ -261,21 +286,34 @@ export function AppShell() {
             </h2>
             <p className="mt-1 text-xs text-slate-400">
               Cada usuário é isolado em{" "}
-              <code>users/&#123;userId&#125;/state/*</code>. Faça login com
-              Google ou ative <code>SINGLE_USER_MODE=true</code> no{" "}
-              <code>.env.local</code> para uso local pessoal.
+              <code>users/&#123;userId&#125;/state/*</code> com leitura e escrita
+              validadas pelas regras do Firestore via seu token Google.
             </p>
-            <button
-              type="button"
-              disabled={!isFirebaseClientConfigured()}
-              onClick={handleGoogleLogin}
-              className="mt-4 inline-flex items-center gap-2 rounded-md bg-amber-600 px-4 py-2 text-xs font-semibold text-white hover:bg-amber-500 disabled:opacity-50"
-            >
-              <LogIn className="h-4 w-4" />
-              {isFirebaseClientConfigured()
-                ? "Entrar com Google"
-                : "Configure NEXT_PUBLIC_FIREBASE_* no .env.local"}
-            </button>
+            <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
+              <button
+                type="button"
+                disabled={!isFirebaseClientConfigured()}
+                onClick={handleGoogleLogin}
+                className="inline-flex items-center gap-2 rounded-md bg-amber-600 px-4 py-2 text-xs font-semibold text-white hover:bg-amber-500 disabled:opacity-50"
+              >
+                <LogIn className="h-4 w-4" />
+                {isFirebaseClientConfigured()
+                  ? "Entrar com Google"
+                  : "Aguardando firebase-applet-config.json"}
+              </button>
+
+              {needsStandaloneTab && typeof window !== "undefined" && (
+                <a
+                  href={window.location.href}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1.5 rounded-md border border-slate-700 bg-slate-800 px-4 py-2 text-xs font-semibold text-slate-100 hover:bg-slate-700"
+                >
+                  <ExternalLink className="h-3.5 w-3.5" />
+                  Abrir em nova aba para entrar
+                </a>
+              )}
+            </div>
           </div>
         )}
 
@@ -304,7 +342,14 @@ export function AppShell() {
         )}
 
         {activeTab === "planner" && (
-          <FarmPlannerPanel account={account} onAccountUpdated={setAccount} />
+          <FarmPlannerPanel
+            account={account}
+            onAccountUpdated={setAccount}
+            canAccessAccount={canAccessAccount}
+            authMode={health?.authMode ?? "google"}
+            firebaseReady={isFirebaseClientConfigured()}
+            onSignIn={handleGoogleLogin}
+          />
         )}
 
         {activeTab === "coach" && (
@@ -315,13 +360,15 @@ export function AppShell() {
           />
         )}
 
-        {!canAccessAccount && health?.authMode === "single-user" && !health.firestoreConfigured && (
-          <p className="text-center text-[11px] text-slate-500">
-            Dica: você pode testar <code>GET /api/catalog/search</code> e{" "}
-            <code>GET /api/sync/enka/info?uid=...</code> imediatamente mesmo
-            antes de configurar o Firestore.
-          </p>
-        )}
+        {!canAccessAccount &&
+          health?.authMode === "single-user" &&
+          !health.firestoreConfigured && (
+            <p className="text-center text-[11px] text-slate-500">
+              Dica: você pode testar <code>GET /api/catalog/search</code> e{" "}
+              <code>GET /api/sync/enka/info?uid=...</code> imediatamente mesmo
+              antes de configurar o Firestore.
+            </p>
+          )}
       </main>
     </div>
   );

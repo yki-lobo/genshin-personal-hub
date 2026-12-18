@@ -15,7 +15,7 @@ export async function POST(request: Request) {
     const body = (await request.json()) as unknown;
     const { messages, fastMode } = CoachChatRequestSchema.parse(body);
 
-    const state = await getFullAccountState(user.userId);
+    const state = await getFullAccountState(user);
     const snapshot = buildCompactAccountSnapshot(state);
 
     const systemInstruction = [

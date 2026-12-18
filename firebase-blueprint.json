@@ -1,0 +1,160 @@
+{
+  "entities": {
+    "ProfileState": {
+      "title": "ProfileState",
+      "description": "Perfil resumido do jogador, servidor, notas e trava de TTL da Enka.Network.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "pattern": "^([6789][0-9]{8}|18[0-9]{8})$",
+          "description": "UID público de 9 dígitos (6/7/8/9) ou 10 dígitos iniciados em 18."
+        },
+        "nickname": {
+          "type": "string",
+          "maxLength": 100
+        },
+        "signature": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "adventureRank": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 60
+        },
+        "worldLevel": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9
+        },
+        "server": {
+          "type": "string",
+          "enum": ["America", "Europe", "Asia", "TW_HK_MO"]
+        },
+        "lastEnkaSync": {
+          "type": ["integer", "null"],
+          "minimum": 0
+        },
+        "nextEnkaFetchAt": {
+          "type": ["integer", "null"],
+          "minimum": 0
+        },
+        "notes": {
+          "type": "string",
+          "maxLength": 20000
+        },
+        "updatedAt": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "nickname",
+        "signature",
+        "adventureRank",
+        "worldLevel",
+        "server",
+        "lastEnkaSync",
+        "nextEnkaFetchAt",
+        "notes",
+        "updatedAt"
+      ]
+    },
+    "RosterState": {
+      "title": "RosterState",
+      "description": "Documento compacto contendo personagens e armas GOOD v2.",
+      "type": "object",
+      "properties": {
+        "characters": {
+          "type": "object",
+          "description": "Mapa GoodKey -> GoodCharacter"
+        },
+        "weapons": {
+          "type": "object",
+          "description": "Mapa id -> GoodWeapon"
+        },
+        "updatedAt": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "required": ["characters", "weapons", "updatedAt"]
+    },
+    "MaterialsState": {
+      "title": "MaterialsState",
+      "description": "Mapa plano de materiais compatível 1:1 com SEELIE.me.",
+      "type": "object",
+      "properties": {
+        "items": {
+          "type": "object",
+          "description": "Mapa GoodKey -> quantidade inteira não negativa"
+        },
+        "updatedAt": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "required": ["items", "updatedAt"]
+    },
+    "GoalsState": {
+      "title": "GoalsState",
+      "description": "Metas ativas de ascensão de personagens, armas e talentos.",
+      "type": "object",
+      "properties": {
+        "items": {
+          "type": "array",
+          "maxItems": 200
+        },
+        "updatedAt": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "required": ["items", "updatedAt"]
+    },
+    "ArtifactsBucketState": {
+      "title": "ArtifactsBucketState",
+      "description": "Partições de artefatos GOOD v2/v3 (artifacts_0, artifacts_1, ...) abaixo de 1 MiB.",
+      "type": "object",
+      "properties": {
+        "bucketIndex": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 100
+        },
+        "items": {
+          "type": "object",
+          "description": "Mapa id -> GoodArtifact"
+        },
+        "updatedAt": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "required": ["bucketIndex", "items", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}/state/profile": {
+      "schema": "ProfileState",
+      "description": "Perfil e metadados de sincronização Enka do usuário"
+    },
+    "/users/{userId}/state/roster": {
+      "schema": "RosterState",
+      "description": "Personagens e armas do usuário em formato GOOD"
+    },
+    "/users/{userId}/state/materials": {
+      "schema": "MaterialsState",
+      "description": "Estoque plano de materiais do usuário"
+    },
+    "/users/{userId}/state/goals": {
+      "schema": "GoalsState",
+      "description": "Metas de farm e ascensão do usuário"
+    },
+    "/users/{userId}/state/artifacts_{bucketIndex}": {
+      "schema": "ArtifactsBucketState",
+      "description": "Buckets particionados de artefatos GOOD v2/v3"
+    }
+  }
+}

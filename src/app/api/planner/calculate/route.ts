@@ -24,7 +24,7 @@ export async function GET(request: Request) {
       dayOfWeek: dayParam !== null ? dayParam : undefined,
     });
 
-    const state = await getFullAccountState(user.userId);
+    const state = await getFullAccountState(user);
     const plan = calculateFarmPlan(
       state.goals.items,
       state.materials.items,
@@ -43,7 +43,7 @@ export async function POST(request: Request) {
     const body = (await request.json().catch(() => ({}))) as unknown;
     const parsed = DayQuerySchema.parse(body ?? {});
 
-    const state = await getFullAccountState(user.userId);
+    const state = await getFullAccountState(user);
     const plan = calculateFarmPlan(
       state.goals.items,
       state.materials.items,

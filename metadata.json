@@ -1,0 +1,5 @@
+{
+  "name": "Genshin Personal Hub",
+  "description": "Web App pessoal passivo (ToS-safe) para gestão, sincronização Enka/GOOD, scanner multimodal HITL, planner determinístico e Coach IA de Genshin Impact (MVP Fase 1).",
+  "requestFramePermissions": ["microphone"]
+}
