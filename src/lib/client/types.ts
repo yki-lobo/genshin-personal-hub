@@ -75,6 +75,8 @@ export interface CatalogItemOption {
   rarity?: number;
   subtitle: string;
   iconUrl: string | null;
+  iconFilename?: string;
+  slotIcons?: Partial<Record<GoodArtifact["slotKey"], string>>;
 }
 
 export interface ClientPlannedMaterial {

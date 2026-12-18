@@ -2,6 +2,8 @@
 
 import { useState } from "react";
 import { Bot, Send, Zap } from "lucide-react";
+import ReactMarkdown, { type Components } from "react-markdown";
+import remarkGfm from "remark-gfm";
 import type { FullAccountState } from "@/lib/shared/account-state";
 import { apiFetch } from "@/lib/client/api-client";
 import type { ClientAccountPayload } from "@/lib/client/types";
@@ -34,6 +36,99 @@ interface CoachChatPanelProps {
   coachModel: string;
   extractionModel: string;
 }
+
+const COACH_MARKDOWN_COMPONENTS: Components = {
+  h1: ({ children }) => (
+    <h1 className="mb-2 mt-3 text-sm font-bold text-amber-300 first:mt-0">
+      {children}
+    </h1>
+  ),
+  h2: ({ children }) => (
+    <h2 className="mb-1.5 mt-3 text-xs font-bold uppercase tracking-wide text-amber-300 first:mt-0">
+      {children}
+    </h2>
+  ),
+  h3: ({ children }) => (
+    <h3 className="mb-1 mt-2.5 text-xs font-semibold text-amber-200 first:mt-0">
+      {children}
+    </h3>
+  ),
+  h4: ({ children }) => (
+    <h4 className="mb-1 mt-2 text-xs font-semibold text-slate-100 first:mt-0">
+      {children}
+    </h4>
+  ),
+  p: ({ children }) => (
+    <p className="mb-2 leading-relaxed text-slate-100 last:mb-0">{children}</p>
+  ),
+  strong: ({ children }) => (
+    <strong className="font-semibold text-amber-200">{children}</strong>
+  ),
+  em: ({ children }) => <em className="italic text-slate-200">{children}</em>,
+  ul: ({ children }) => (
+    <ul className="mb-2 list-disc space-y-1 pl-5 text-slate-100 last:mb-0">
+      {children}
+    </ul>
+  ),
+  ol: ({ children }) => (
+    <ol className="mb-2 list-decimal space-y-1 pl-5 text-slate-100 last:mb-0">
+      {children}
+    </ol>
+  ),
+  li: ({ children }) => <li className="leading-relaxed">{children}</li>,
+  blockquote: ({ children }) => (
+    <blockquote className="my-2 border-l-2 border-amber-500/70 pl-3 text-slate-300 italic">
+      {children}
+    </blockquote>
+  ),
+  hr: () => <hr className="my-3 border-slate-700" />,
+  pre: ({ children }) => (
+    <pre className="my-2 overflow-x-auto rounded border border-slate-700 bg-slate-950 p-2.5 font-mono text-[11px] text-slate-100">
+      {children}
+    </pre>
+  ),
+  code: ({ className, children }) => {
+    const isBlock = Boolean(className?.includes("language-"));
+    if (isBlock) {
+      return <code className={className}>{children}</code>;
+    }
+    return (
+      <code className="rounded bg-slate-800/90 px-1 py-0.5 font-mono text-[11px] text-amber-200">
+        {children}
+      </code>
+    );
+  },
+  table: ({ children }) => (
+    <div className="my-2 overflow-x-auto rounded border border-slate-800">
+      <table className="w-full border-collapse text-left text-[11px]">
+        {children}
+      </table>
+    </div>
+  ),
+  thead: ({ children }) => (
+    <thead className="bg-slate-800/80 text-slate-200">{children}</thead>
+  ),
+  th: ({ children }) => (
+    <th className="border-b border-slate-700 px-2.5 py-1.5 font-semibold">
+      {children}
+    </th>
+  ),
+  td: ({ children }) => (
+    <td className="border-b border-slate-800/80 px-2.5 py-1.5 text-slate-300">
+      {children}
+    </td>
+  ),
+  a: ({ href, children }) => (
+    <a
+      href={href}
+      target="_blank"
+      rel="noopener noreferrer"
+      className="text-amber-300 underline hover:text-amber-200"
+    >
+      {children}
+    </a>
+  ),
+};
 
 export function CoachChatPanel({
   rawState,
@@ -210,7 +305,7 @@ export function CoachChatPanel({
                   : "mr-auto max-w-3xl border border-slate-800 bg-slate-900 text-slate-100"
               }`}
             >
-              <div className="mb-1 flex items-center justify-between text-[10px] uppercase tracking-wide text-slate-400">
+              <div className="mb-1.5 flex items-center justify-between text-[10px] uppercase tracking-wide text-slate-400">
                 <span>{m.role === "user" ? "Você" : "Coach IA"}</span>
                 {m.usedModel && (
                   <span>
@@ -219,7 +314,18 @@ export function CoachChatPanel({
                   </span>
                 )}
               </div>
-              <div className="whitespace-pre-wrap">{m.text}</div>
+              {m.role === "user" ? (
+                <div className="whitespace-pre-wrap">{m.text}</div>
+              ) : (
+                <div className="space-y-1">
+                  <ReactMarkdown
+                    remarkPlugins={[remarkGfm]}
+                    components={COACH_MARKDOWN_COMPONENTS}
+                  >
+                    {m.text}
+                  </ReactMarkdown>
+                </div>
+              )}
             </div>
           ))
         )}

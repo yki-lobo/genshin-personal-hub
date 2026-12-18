@@ -19,11 +19,17 @@ export async function POST(request: Request) {
     const draft = buildHitlDraftFromGeminiOutput(
       geminiResult.rawJson,
       geminiResult.modelUsed,
-      input.currentState ?? createEmptyAccountState()
+      input.currentState ?? createEmptyAccountState(),
+      {
+        fallbackUsed: geminiResult.fallbackUsed,
+        retried: geminiResult.retried,
+      }
     );
 
     return NextResponse.json({
       ok: true,
+      modelUsed: geminiResult.modelUsed,
+      fallbackUsed: geminiResult.fallbackUsed,
       draft,
     });
   } catch (error) {

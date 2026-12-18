@@ -153,6 +153,7 @@ export function AccountTabs({
           ascension: nextAsc,
           constellation: patch.constellation ?? char.constellation,
           talent: patch.talent ?? char.talent,
+          ...(char.icon ? { icon: char.icon } : {}),
           source: "manual",
         },
       },
@@ -180,6 +181,7 @@ export function AccountTabs({
           refinement: patch.refinement ?? weapon.refinement,
           location: patch.location ?? weapon.location,
           lock: patch.lock ?? weapon.lock,
+          ...(weapon.icon ? { icon: weapon.icon } : {}),
           source: "manual",
         },
       },
@@ -207,6 +209,7 @@ export function AccountTabs({
           favorite: patch.favorite ?? art.favorite,
           discard: patch.discard ?? art.discard,
           elixirCrafted: patch.elixirCrafted ?? art.elixirCrafted,
+          ...(art.icon ? { icon: art.icon } : {}),
           source: "manual",
         },
       },
@@ -228,6 +231,9 @@ export function AccountTabs({
             ascension: minAscensionForLevel(lvl, false),
             constellation: Math.max(0, Math.min(6, newConstellation)),
             talent: { auto: 1, skill: 1, burst: 1 },
+            ...(selectedCatalog.iconFilename
+              ? { icon: selectedCatalog.iconFilename }
+              : {}),
             source: "manual",
           },
         },
@@ -246,6 +252,9 @@ export function AccountTabs({
             refinement: Math.max(1, Math.min(5, newRefinement)),
             location: "",
             lock: false,
+            ...(selectedCatalog.iconFilename
+              ? { icon: selectedCatalog.iconFilename }
+              : {}),
             source: "manual",
           },
         },
@@ -260,6 +269,9 @@ export function AccountTabs({
           : newArtSlot === "plume"
             ? "atk"
             : newArtMainStat;
+      const artIcon =
+        selectedCatalog.slotIcons?.[newArtSlot] ??
+        selectedCatalog.iconFilename;
       await mutate(
         {
           action: "upsert_artifact",
@@ -273,6 +285,7 @@ export function AccountTabs({
             location: "",
             lock: false,
             substats: [],
+            ...(artIcon ? { icon: artIcon } : {}),
             source: "manual",
           },
         },
@@ -560,7 +573,12 @@ export function AccountTabs({
               >
                 <div className="flex items-start justify-between gap-2">
                   <div className="flex items-center gap-2.5">
-                    <GameIcon src={c.iconUrl} alt={c.namePt} size={44} />
+                    <GameIcon
+                      src={c.iconUrl}
+                      rawIcon={c.icon}
+                      alt={c.namePt}
+                      size={44}
+                    />
                     <div>
                       <div className="font-semibold text-slate-100">
                         {c.namePt}
@@ -648,7 +666,12 @@ export function AccountTabs({
               >
                 <div className="flex items-start justify-between gap-2">
                   <div className="flex items-center gap-2.5">
-                    <GameIcon src={w.iconUrl} alt={w.namePt} size={42} />
+                    <GameIcon
+                      src={w.iconUrl}
+                      rawIcon={w.icon}
+                      alt={w.namePt}
+                      size={42}
+                    />
                     <div>
                       <div className="font-semibold text-slate-100">
                         {w.namePt}
@@ -746,7 +769,12 @@ export function AccountTabs({
               >
                 <div className="flex items-start justify-between gap-2">
                   <div className="flex items-center gap-2.5">
-                    <GameIcon src={a.iconUrl} alt={a.setNamePt} size={42} />
+                    <GameIcon
+                      src={a.iconUrl}
+                      rawIcon={a.icon}
+                      alt={a.setNamePt}
+                      size={42}
+                    />
                     <div>
                       <div className="font-semibold text-slate-100">
                         {a.setNamePt}

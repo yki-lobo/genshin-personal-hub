@@ -155,6 +155,8 @@ export interface HitlExtractionDraft {
   confidence: "high" | "medium" | "low";
   globalWarnings: string[];
   modelUsed: string;
+  fallbackUsed?: boolean;
+  retried?: boolean;
   characters: HitlCharacterDraft[];
   weapons: HitlWeaponDraft[];
   artifacts: HitlArtifactDraft[];

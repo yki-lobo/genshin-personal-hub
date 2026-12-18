@@ -7,10 +7,16 @@ import {
   GoodExportSeelieMaterialsSchema,
   GoodWeaponSchema,
 } from "@/lib/schemas/good-firestore";
+import { createEmptyAccountState } from "@/lib/shared/account-state";
+import {
+  deriveFallbackIconUrlFromSrc,
+  getYattaIconUrl,
+} from "@/lib/shared/good-key";
 import {
   mergeArtifactBuckets,
   partitionArtifactsIntoBuckets,
 } from "@/lib/shared/artifact-buckets";
+import { POST as goodExportPost } from "@/app/api/good/export/route";
 
 describe("good-firestore schemas & invariants", () => {
   it("valida UIDs de 9 dígitos (6/7/8/9) e 10 dígitos iniciados em 18 (Ásia)", () => {
@@ -212,5 +218,85 @@ describe("good-firestore schemas & invariants", () => {
 
     const merged = mergeArtifactBuckets(buckets);
     expect(Object.keys(merged)).toHaveLength(12);
+  });
+
+  it("gera URLs válidas na Yatta (reliquary/ e armas sem _Awaken) + fallback Enka e omite icon no .good.json", async () => {
+    const relicUrl = getYattaIconUrl("UI_RelicIcon_15020_4");
+    expect(relicUrl).toBe(
+      "https://gi.yatta.moe/assets/UI/reliquary/UI_RelicIcon_15020_4.png"
+    );
+    expect(deriveFallbackIconUrlFromSrc(relicUrl, "UI_RelicIcon_15020_4")).toBe(
+      "https://enka.network/ui/UI_RelicIcon_15020_4.png"
+    );
+
+    const weaponUrl = getYattaIconUrl("UI_EquipIcon_Sword_Rockkiller_Awaken");
+    expect(weaponUrl).toBe(
+      "https://gi.yatta.moe/assets/UI/UI_EquipIcon_Sword_Rockkiller.png"
+    );
+    expect(
+      deriveFallbackIconUrlFromSrc(
+        weaponUrl,
+        "UI_EquipIcon_Sword_Rockkiller_Awaken"
+      )
+    ).toBe("https://enka.network/ui/UI_EquipIcon_Sword_Rockkiller_Awaken.png");
+
+    expect(getYattaIconUrl("UI_AvatarIcon_Anastasya")).toBe(
+      "https://gi.yatta.moe/assets/UI/UI_AvatarIcon_Anastasya.png"
+    );
+
+    const state = createEmptyAccountState(1000);
+    state.roster.characters.Anastasya = {
+      key: "Anastasya",
+      level: 90,
+      ascension: 6,
+      constellation: 0,
+      talent: { auto: 8, skill: 9, burst: 10 },
+      icon: "UI_AvatarIcon_Anastasya",
+      source: "enka",
+      updatedAt: 1000,
+    };
+    state.roster.weapons.w1 = {
+      id: "w1",
+      key: "LionsRoar",
+      level: 90,
+      ascension: 6,
+      refinement: 5,
+      location: "Anastasya",
+      lock: false,
+      icon: "UI_EquipIcon_Sword_Rockkiller_Awaken",
+      source: "enka",
+      updatedAt: 1000,
+    };
+    state.artifacts.a1 = {
+      id: "a1",
+      setKey: "EmblemOfSeveredFate",
+      slotKey: "flower",
+      level: 20,
+      rarity: 5,
+      mainStatKey: "hp",
+      location: "Anastasya",
+      lock: false,
+      substats: [],
+      icon: "UI_RelicIcon_15020_4",
+      source: "enka",
+      updatedAt: 1000,
+    };
+
+    const res = await goodExportPost(
+      new Request("http://localhost/api/good/export", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ target: "full", accountState: state }),
+      })
+    );
+    expect(res.status).toBe(200);
+    const exported = (await res.json()) as {
+      characters: Array<Record<string, unknown>>;
+      weapons: Array<Record<string, unknown>>;
+      artifacts: Array<Record<string, unknown>>;
+    };
+    expect("icon" in exported.characters[0]!).toBe(false);
+    expect("icon" in exported.weapons[0]!).toBe(false);
+    expect("icon" in exported.artifacts[0]!).toBe(false);
   });
 });

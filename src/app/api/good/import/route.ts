@@ -15,6 +15,11 @@ import {
 } from "@/lib/shared/account-state";
 import { partitionArtifactsIntoBuckets } from "@/lib/shared/artifact-buckets";
 import { hydrateAccountForClient } from "@/lib/server/account-presenter";
+import {
+  getArtifactCatalogEntry,
+  getCharacterCatalogEntry,
+  getWeaponCatalogEntry,
+} from "@/lib/server/genshin-catalog";
 import { jsonErrorResponse } from "@/lib/server/http-errors";
 
 export const runtime = "nodejs";
@@ -83,8 +88,12 @@ export async function POST(request: Request) {
 
     if (parsedGood.characters) {
       for (const c of parsedGood.characters) {
+        const icon =
+          nextChars[c.key]?.icon ??
+          getCharacterCatalogEntry(c.key)?.iconFilename;
         nextChars[c.key] = stripUndefinedDeep({
           ...c,
+          ...(icon ? { icon } : {}),
           source: "import" as const,
           updatedAt: now,
         });
@@ -105,9 +114,13 @@ export async function POST(request: Request) {
           ? existingByKeyLoc.get(`${w.key}::${w.location}`)
           : undefined;
         const id = matchedId ?? `import_w_${w.key}_${idx}_${now}`;
+        const icon =
+          (matchedId ? nextWeapons[matchedId]?.icon : undefined) ??
+          getWeaponCatalogEntry(w.key)?.iconFilename;
         nextWeapons[id] = stripUndefinedDeep({
           ...w,
           id,
+          ...(icon ? { icon } : {}),
           source: "import" as const,
           updatedAt: now,
         });
@@ -125,9 +138,13 @@ export async function POST(request: Request) {
         const fp = artifactFingerprint(a);
         const matchedId = existingByFp.get(fp);
         const id = matchedId ?? `import_a_${a.setKey}_${a.slotKey}_${idx}_${now}`;
+        const icon =
+          (matchedId ? nextArtifacts[matchedId]?.icon : undefined) ??
+          getArtifactCatalogEntry(a.setKey)?.slotIcons[a.slotKey];
         nextArtifacts[id] = stripUndefinedDeep({
           ...a,
           id,
+          ...(icon ? { icon } : {}),
           source: "import" as const,
           updatedAt: now,
         });

@@ -16,6 +16,11 @@ import {
   getMaterialCatalogEntry,
   getWeaponCatalogEntry,
 } from "./genshin-catalog";
+import {
+  getDynamicArtifactByKey,
+  getDynamicCharacterByKey,
+  getDynamicWeaponByKey,
+} from "./yatta-resolver";
 
 export interface EnrichedCharacter extends GoodCharacter {
   namePt: string;
@@ -70,46 +75,65 @@ export function hydrateAccountForClient(
 ): AccountHydratedPayload {
   const characters: EnrichedCharacter[] = Object.values(state.roster.characters)
     .map((c) => {
-      const meta = getCharacterCatalogEntry(c.key);
+      const meta =
+        getCharacterCatalogEntry(c.key) ?? getDynamicCharacterByKey(c.key);
       return {
         ...c,
         namePt: meta?.namePt ?? c.key,
         nameEn: meta?.nameEn ?? c.key,
         rarity: meta?.rarity ?? 5,
         elementPt: meta?.elementPt ?? "",
-        iconUrl: meta?.iconUrl ?? null,
+        iconUrl: getYattaIconUrl(c.icon) ?? meta?.iconUrl ?? null,
       };
     })
     .sort((a, b) => b.level - a.level || a.namePt.localeCompare(b.namePt));
 
   const weapons: EnrichedWeapon[] = Object.values(state.roster.weapons)
     .map((w) => {
-      const meta = getWeaponCatalogEntry(w.key);
+      const meta =
+        getWeaponCatalogEntry(w.key) ?? getDynamicWeaponByKey(w.key);
       return {
         ...w,
         namePt: meta?.namePt ?? w.key,
         nameEn: meta?.nameEn ?? w.key,
         rarity: meta?.rarity ?? 4,
         weaponTextPt: meta?.weaponTextPt ?? "",
-        iconUrl: meta?.iconUrl ?? null,
+        iconUrl: getYattaIconUrl(w.icon) ?? meta?.iconUrl ?? null,
       };
     })
-    .sort((a, b) => b.level - a.level || b.rarity - a.rarity || a.namePt.localeCompare(b.namePt));
+    .sort(
+      (a, b) =>
+        b.level - a.level ||
+        b.rarity - a.rarity ||
+        a.namePt.localeCompare(b.namePt)
+    );
 
   const artifacts: EnrichedArtifact[] = Object.values(state.artifacts)
     .map((a) => {
-      const meta = getArtifactCatalogEntry(a.setKey);
+      const meta =
+        getArtifactCatalogEntry(a.setKey) ?? getDynamicArtifactByKey(a.setKey);
       const slotFilename = meta?.slotIcons[a.slotKey];
       return {
         ...a,
         setNamePt: meta?.namePt ?? a.setKey,
         setNameEn: meta?.nameEn ?? a.setKey,
-        iconUrl: getYattaIconUrl(slotFilename) ?? meta?.iconUrl ?? null,
+        iconUrl:
+          getYattaIconUrl(a.icon) ??
+          getYattaIconUrl(slotFilename) ??
+          meta?.iconUrl ??
+          null,
       };
     })
-    .sort((a, b) => b.rarity - a.rarity || b.level - a.level || a.setNamePt.localeCompare(b.setNamePt));
+    .sort(
+      (a, b) =>
+        b.rarity - a.rarity ||
+        b.level - a.level ||
+        a.setNamePt.localeCompare(b.setNamePt)
+    );
 
-  const materials: EnrichedMaterialEntry[] = Object.entries(state.materials.items)
+  const materials: EnrichedMaterialEntry[] = Object.entries(
+    state.materials.items
+  )
     .map(([key, count]) => {
       const meta = getMaterialCatalogEntry(key);
       return {
@@ -122,14 +146,19 @@ export function hydrateAccountForClient(
         iconUrl: meta?.iconUrl ?? null,
       };
     })
-    .sort((a, b) => b.count - a.count || b.rarity - a.rarity || a.namePt.localeCompare(b.namePt));
+    .sort(
+      (a, b) =>
+        b.count - a.count ||
+        b.rarity - a.rarity ||
+        a.namePt.localeCompare(b.namePt)
+    );
 
   const goals: EnrichedGoalItem[] = (state.goals as FirestoreGoalsDoc).items
     .map((g) => {
       const meta =
         g.type === "character"
-          ? getCharacterCatalogEntry(g.key)
-          : getWeaponCatalogEntry(g.key);
+          ? getCharacterCatalogEntry(g.key) ?? getDynamicCharacterByKey(g.key)
+          : getWeaponCatalogEntry(g.key) ?? getDynamicWeaponByKey(g.key);
       return {
         ...g,
         namePt: meta?.namePt ?? g.key,

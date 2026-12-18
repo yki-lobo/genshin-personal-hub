@@ -34,23 +34,26 @@ export async function POST(request: Request) {
     }
 
     const characters = Object.values(state.roster.characters).map((c) => {
-      const { source, updatedAt, ...rest } = c;
+      const { icon, source, updatedAt, ...rest } = c;
+      void icon;
       void source;
       void updatedAt;
       return rest;
     });
 
     const weapons = Object.values(state.roster.weapons).map((w) => {
-      const { id, source, updatedAt, ...rest } = w;
+      const { id, icon, source, updatedAt, ...rest } = w;
       void id;
+      void icon;
       void source;
       void updatedAt;
       return rest;
     });
 
     const artifacts = Object.values(state.artifacts).map((a) => {
-      const { id, source, updatedAt, ...rest } = a;
+      const { id, icon, source, updatedAt, ...rest } = a;
       void id;
+      void icon;
       void source;
       void updatedAt;
       return rest;

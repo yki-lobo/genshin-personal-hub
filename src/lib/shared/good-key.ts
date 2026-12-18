@@ -118,16 +118,60 @@ export const WEEKDAY_LABELS_PT: Record<number, string> = {
   6: "Sábado",
 };
 
+export function normalizeIconFilename(filename?: string | null): string | null {
+  if (!filename) return null;
+  const cleaned = filename
+    .trim()
+    .replace(/^\/+/, "")
+    .replace(/^reliquary\//i, "")
+    .replace(/\.png$/i, "");
+  return cleaned || null;
+}
+
 export function getYattaIconUrl(filename?: string | null): string | null {
   if (!filename) return null;
-  const cleaned = filename.trim().replace(/^\/+/, "").replace(/\.png$/i, "");
+  const trimmed = filename.trim();
+  if (/^https?:\/\//i.test(trimmed)) return trimmed;
+
+  const cleaned = normalizeIconFilename(trimmed);
   if (!cleaned) return null;
+
+  if (/^UI_RelicIcon_/i.test(cleaned)) {
+    return `https://gi.yatta.moe/assets/UI/reliquary/${cleaned}.png`;
+  }
+
+  if (/^UI_EquipIcon_.*_Awaken$/i.test(cleaned)) {
+    const base = cleaned.replace(/_Awaken$/i, "");
+    return `https://gi.yatta.moe/assets/UI/${base}.png`;
+  }
+
   return `https://gi.yatta.moe/assets/UI/${cleaned}.png`;
 }
 
 export function getEnkaIconFallbackUrl(filename?: string | null): string | null {
-  if (!filename) return null;
-  const cleaned = filename.trim().replace(/^\/+/, "").replace(/\.png$/i, "");
+  const cleaned = normalizeIconFilename(filename);
   if (!cleaned) return null;
   return `https://enka.network/ui/${cleaned}.png`;
+}
+
+export function deriveFallbackIconUrlFromSrc(
+  src?: string | null,
+  rawIcon?: string | null
+): string | null {
+  if (rawIcon) {
+    const enkaFromRaw = getEnkaIconFallbackUrl(rawIcon);
+    if (enkaFromRaw && enkaFromRaw !== src) {
+      return enkaFromRaw;
+    }
+  }
+  if (!src) return null;
+  const yattaPrefix = "https://gi.yatta.moe/assets/UI/";
+  if (src.startsWith(yattaPrefix)) {
+    const extracted = src.slice(yattaPrefix.length);
+    const enkaFromSrc = getEnkaIconFallbackUrl(extracted);
+    if (enkaFromSrc && enkaFromSrc !== src) {
+      return enkaFromSrc;
+    }
+  }
+  return null;
 }

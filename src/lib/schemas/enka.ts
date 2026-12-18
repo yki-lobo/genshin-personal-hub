@@ -35,7 +35,7 @@ export const EnkaWeaponDataSchema = z
 
 export const EnkaReliquaryDataSchema = z
   .object({
-    level: z.number().int().min(1).max(21),
+    level: z.number().int().min(0).max(25),
     mainPropId: z.number().optional(),
     appendPropIdList: z.array(z.number()).optional(),
   })
@@ -45,8 +45,9 @@ export const EnkaEquipFlatSchema = z
   .object({
     nameTextMapHash: z.union([z.string(), z.number()]).optional(),
     setNameTextMapHash: z.union([z.string(), z.number()]).optional(),
+    setId: z.number().int().optional(),
     rankLevel: z.number().int().min(1).max(5).optional(),
-    itemType: z.enum(["ITEM_WEAPON", "ITEM_RELIQUARY"]).optional(),
+    itemType: z.string().optional(),
     equipType: z.string().optional(),
     icon: z.string().optional(),
     reliquaryMainstat: z
@@ -62,7 +63,7 @@ export const EnkaEquipFlatSchema = z
           statValue: z.number(),
         })
       )
-      .optional(),
+      .nullish(),
   })
   .passthrough();
 

@@ -14,9 +14,12 @@ import {
 import type { IntakeExtractRequest } from "@/lib/schemas/api";
 import {
   getCoachModel,
+  getExtractionFallbackModels,
   getExtractionModel,
   getGeminiApiKey,
 } from "./env";
+
+const DEFAULT_RETRY_DELAY_MS = 1000;
 
 const GEMINI_EXTRACTION_RESPONSE_SCHEMA: Schema = {
   type: Type.OBJECT,
@@ -163,11 +166,125 @@ function getAiClient(): GoogleGenAI {
   return new GoogleGenAI({ apiKey });
 }
 
+function getErrorStatus(error: unknown): number | null {
+  if (typeof error === "object" && error !== null) {
+    const obj = error as Record<string, unknown>;
+    if (typeof obj.status === "number") return obj.status;
+    if (typeof obj.statusCode === "number") return obj.statusCode;
+    if (typeof obj.code === "number") return obj.code;
+  }
+  return null;
+}
+
+function getErrorMessage(error: unknown): string {
+  if (error instanceof Error) return error.message;
+  if (typeof error === "object" && error !== null) {
+    try {
+      return JSON.stringify(error);
+    } catch {
+      return String(error);
+    }
+  }
+  return String(error);
+}
+
+export function isTransientGeminiError(error: unknown): boolean {
+  const status = getErrorStatus(error);
+  if (status === 429 || status === 503) return true;
+  const msg = getErrorMessage(error);
+  return /(?:^|\D)(429|503)(?:\D|$)|\bunavailable\b|resource_exhausted|overloaded|high demand|rate\s*limit|too many requests|temporarily unavailable/i.test(
+    msg
+  );
+}
+
+export function isModelUnavailableError(error: unknown): boolean {
+  const status = getErrorStatus(error);
+  if (status === 404) return true;
+  const msg = getErrorMessage(error);
+  return /\b404\b|\bnot_found\b|is not found for api version|not supported for generatecontent/i.test(
+    msg
+  );
+}
+
+function sleep(ms: number): Promise<void> {
+  if (ms <= 0) return Promise.resolve();
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+export interface GeminiGenerateOptions {
+  retryDelayMs?: number;
+  generateContentFn?: (params: {
+    model: string;
+    contents: Content[];
+    config: Record<string, unknown>;
+  }) => Promise<{ text?: string }>;
+}
+
+async function runWithRetryAndFallback<T>(
+  candidateModels: string[],
+  retryDelayMs: number,
+  invokeModel: (modelName: string) => Promise<T>
+): Promise<{ result: T; modelUsed: string; fallbackUsed: boolean; retried: boolean }> {
+  let retried = false;
+  let lastError: unknown;
+
+  for (let i = 0; i < candidateModels.length; i++) {
+    const modelName = candidateModels[i]!;
+    try {
+      const result = await invokeModel(modelName);
+      return {
+        result,
+        modelUsed: modelName,
+        fallbackUsed: i > 0,
+        retried,
+      };
+    } catch (err) {
+      lastError = err;
+
+      if (isTransientGeminiError(err)) {
+        retried = true;
+        await sleep(retryDelayMs);
+        try {
+          const result = await invokeModel(modelName);
+          return {
+            result,
+            modelUsed: modelName,
+            fallbackUsed: i > 0,
+            retried,
+          };
+        } catch (retryErr) {
+          lastError = retryErr;
+        }
+      } else if (!isModelUnavailableError(err) && i === candidateModels.length - 1) {
+        throw err;
+      }
+    }
+  }
+
+  throw lastError instanceof Error
+    ? lastError
+    : new Error("Todos os modelos Gemini falharam ao responder.");
+}
+
 export async function extractGameEntitiesWithGemini(
-  input: IntakeExtractRequest
-): Promise<{ rawJson: unknown; modelUsed: string }> {
-  const ai = getAiClient();
-  const model = getExtractionModel();
+  input: IntakeExtractRequest,
+  options?: GeminiGenerateOptions
+): Promise<{
+  rawJson: unknown;
+  modelUsed: string;
+  fallbackUsed: boolean;
+  retried: boolean;
+}> {
+  const generateFn =
+    options?.generateContentFn ??
+    ((params) => getAiClient().models.generateContent(params));
+  const retryDelayMs = options?.retryDelayMs ?? DEFAULT_RETRY_DELAY_MS;
+
+  const primaryModel = getExtractionModel();
+  const candidates = [
+    primaryModel,
+    ...getExtractionFallbackModels(primaryModel),
+  ];
 
   const parts: Part[] = [];
   for (const img of input.images) {
@@ -193,80 +310,84 @@ export async function extractGameEntitiesWithGemini(
     : "Extraia todas as entidades de Genshin Impact visíveis ou mencionadas nos anexos.";
   parts.push({ text: noteLine });
 
-  const response = await ai.models.generateContent({
-    model,
-    contents: [{ role: "user", parts }],
-    config: {
-      systemInstruction: EXTRACTION_SYSTEM_INSTRUCTION,
-      responseMimeType: "application/json",
-      responseSchema: GEMINI_EXTRACTION_RESPONSE_SCHEMA,
-      maxOutputTokens: 8192,
-      temperature: 0.1,
-    },
-  });
+  const contents: Content[] = [{ role: "user", parts }];
 
-  const text = response.text?.trim();
-  if (!text) {
-    throw new Error(
-      "O Gemini retornou uma resposta vazia na extração multimodal."
-    );
-  }
+  const { result, modelUsed, fallbackUsed, retried } =
+    await runWithRetryAndFallback(candidates, retryDelayMs, async (modelName) => {
+      const response = await generateFn({
+        model: modelName,
+        contents,
+        config: {
+          systemInstruction: EXTRACTION_SYSTEM_INSTRUCTION,
+          responseMimeType: "application/json",
+          responseSchema: GEMINI_EXTRACTION_RESPONSE_SCHEMA,
+          maxOutputTokens: 8192,
+          temperature: 0.1,
+        },
+      });
 
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(text);
-  } catch {
-    throw new Error(
-      "A resposta do Gemini não pôde ser interpretada como JSON válido (possível truncamento por limite de tokens)."
-    );
-  }
+      const text = response.text?.trim();
+      if (!text) {
+        throw new Error(
+          `O modelo ${modelName} retornou uma resposta vazia na extração multimodal.`
+        );
+      }
 
-  return { rawJson: parsed, modelUsed: model };
+      try {
+        return JSON.parse(text) as unknown;
+      } catch {
+        throw new Error(
+          `A resposta de ${modelName} não pôde ser interpretada como JSON válido (possível truncamento por limite de tokens).`
+        );
+      }
+    });
+
+  return { rawJson: result, modelUsed, fallbackUsed, retried };
 }
 
-export async function generateCoachReply(params: {
-  systemInstruction: string;
-  messages: Array<{ role: "user" | "model"; text: string }>;
-  fastMode?: boolean;
-}): Promise<{ text: string; usedModel: string; fallbackUsed: boolean }> {
-  const ai = getAiClient();
+export async function generateCoachReply(
+  params: {
+    systemInstruction: string;
+    messages: Array<{ role: "user" | "model"; text: string }>;
+    fastMode?: boolean;
+  },
+  options?: GeminiGenerateOptions
+): Promise<{ text: string; usedModel: string; fallbackUsed: boolean }> {
+  const generateFn =
+    options?.generateContentFn ??
+    ((p) => getAiClient().models.generateContent(p));
+  const retryDelayMs = options?.retryDelayMs ?? DEFAULT_RETRY_DELAY_MS;
+
   const primaryModel = params.fastMode ? getExtractionModel() : getCoachModel();
-  const fallbackModel = getExtractionModel();
+  const candidates = params.fastMode
+    ? [primaryModel, ...getExtractionFallbackModels(primaryModel)]
+    : [primaryModel, ...getExtractionFallbackModels(primaryModel)];
 
   const contents: Content[] = params.messages.map((m) => ({
     role: m.role,
     parts: [{ text: m.text }],
   }));
 
-  const callModel = async (modelName: string) => {
-    const response = await ai.models.generateContent({
-      model: modelName,
-      contents,
-      config: {
-        systemInstruction: params.systemInstruction,
-        maxOutputTokens: 4096,
-        temperature: 0.4,
-      },
-    });
-    const text = response.text?.trim();
-    if (!text) {
-      throw new Error("O Coach IA retornou uma resposta vazia.");
-    }
-    return text;
-  };
-
-  try {
-    const text = await callModel(primaryModel);
-    return { text, usedModel: primaryModel, fallbackUsed: false };
-  } catch (err) {
-    if (primaryModel !== fallbackModel) {
-      try {
-        const text = await callModel(fallbackModel);
-        return { text, usedModel: fallbackModel, fallbackUsed: true };
-      } catch (fallbackErr) {
-        throw fallbackErr;
+  const { result, modelUsed, fallbackUsed } = await runWithRetryAndFallback(
+    candidates,
+    retryDelayMs,
+    async (modelName) => {
+      const response = await generateFn({
+        model: modelName,
+        contents,
+        config: {
+          systemInstruction: params.systemInstruction,
+          maxOutputTokens: 4096,
+          temperature: 0.4,
+        },
+      });
+      const text = response.text?.trim();
+      if (!text) {
+        throw new Error("O Coach IA retornou uma resposta vazia.");
       }
+      return text;
     }
-    throw err;
-  }
+  );
+
+  return { text: result, usedModel: modelUsed, fallbackUsed };
 }

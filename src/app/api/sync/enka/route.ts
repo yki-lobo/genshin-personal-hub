@@ -14,6 +14,7 @@ import { getEnkaUserAgent } from "@/lib/server/env";
 import {
   mapEnkaHttpError,
   mergeEnkaIntoAccount,
+  resolveEnkaFallbacks,
   translateEnkaShowcase,
 } from "@/lib/server/enka-mapper";
 import { getEnkaStore } from "@/lib/server/enka-store";
@@ -158,7 +159,13 @@ export async function POST(request: Request) {
     }
 
     const store = await getEnkaStore();
-    const translated = translateEnkaShowcase(enkaData, store, syncTimestamp);
+    const fallbacks = await resolveEnkaFallbacks(enkaData, store);
+    const translated = translateEnkaShowcase(
+      enkaData,
+      store,
+      syncTimestamp,
+      fallbacks
+    );
     const merged = mergeEnkaIntoAccount(
       roster.characters,
       roster.weapons,

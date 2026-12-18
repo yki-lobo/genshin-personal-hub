@@ -114,7 +114,8 @@ function findMatchingArtifact(
 export function buildHitlDraftFromGeminiOutput(
   rawGeminiJson: unknown,
   modelUsed: string,
-  account: FullAccountState
+  account: FullAccountState,
+  meta?: { fallbackUsed?: boolean; retried?: boolean }
 ): HitlExtractionDraft {
   const parsed: GeminiExtractionOutput =
     GeminiExtractionOutputSchema.parse(rawGeminiJson);
@@ -351,6 +352,8 @@ export function buildHitlDraftFromGeminiOutput(
     confidence: parsed.confidence,
     globalWarnings,
     modelUsed,
+    fallbackUsed: meta?.fallbackUsed ?? false,
+    retried: meta?.retried ?? false,
     characters,
     weapons,
     artifacts,

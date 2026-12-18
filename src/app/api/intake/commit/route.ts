@@ -8,6 +8,11 @@ import {
 } from "@/lib/shared/account-state";
 import { partitionArtifactsIntoBuckets } from "@/lib/shared/artifact-buckets";
 import { hydrateAccountForClient } from "@/lib/server/account-presenter";
+import {
+  getArtifactCatalogEntry,
+  getCharacterCatalogEntry,
+  getWeaponCatalogEntry,
+} from "@/lib/server/genshin-catalog";
 import { jsonErrorResponse } from "@/lib/server/http-errors";
 
 export const runtime = "nodejs";
@@ -23,8 +28,13 @@ export async function POST(request: Request) {
 
     const nextChars = { ...state.roster.characters };
     for (const c of payload.characters) {
+      const icon =
+        c.icon ??
+        nextChars[c.key]?.icon ??
+        getCharacterCatalogEntry(c.key)?.iconFilename;
       nextChars[c.key] = stripUndefinedDeep({
         ...c,
+        ...(icon ? { icon } : {}),
         source: "vision" as const,
         updatedAt: now,
       });
@@ -32,8 +42,13 @@ export async function POST(request: Request) {
 
     const nextWeapons = { ...state.roster.weapons };
     for (const w of payload.weapons) {
+      const icon =
+        w.icon ??
+        nextWeapons[w.id]?.icon ??
+        getWeaponCatalogEntry(w.key)?.iconFilename;
       nextWeapons[w.id] = stripUndefinedDeep({
         ...w,
+        ...(icon ? { icon } : {}),
         source: "vision" as const,
         updatedAt: now,
       });
@@ -41,8 +56,13 @@ export async function POST(request: Request) {
 
     const nextArtifacts = { ...state.artifacts };
     for (const a of payload.artifacts) {
+      const icon =
+        a.icon ??
+        nextArtifacts[a.id]?.icon ??
+        getArtifactCatalogEntry(a.setKey)?.slotIcons[a.slotKey];
       nextArtifacts[a.id] = stripUndefinedDeep({
         ...a,
+        ...(icon ? { icon } : {}),
         source: "vision" as const,
         updatedAt: now,
       });

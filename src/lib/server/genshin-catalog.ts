@@ -98,8 +98,12 @@ const TRAVELER_ELEMENTS: Array<{
 
 interface CatalogIndex {
   characters: Map<string, CharacterCatalogEntry>;
+  charactersById: Map<number, CharacterCatalogEntry>;
   weapons: Map<string, WeaponCatalogEntry>;
+  weaponsById: Map<number, WeaponCatalogEntry>;
   artifacts: Map<string, ArtifactCatalogEntry>;
+  artifactsById: Map<number, ArtifactCatalogEntry>;
+  artifactsByIcon: Map<string, ArtifactCatalogEntry>;
   materials: Map<string, MaterialCatalogEntry>;
   materialsById: Map<number, MaterialCatalogEntry>;
 }
@@ -126,8 +130,12 @@ function parseDaysOfWeek(
 
 function buildCatalogIndex(): CatalogIndex {
   const characters = new Map<string, CharacterCatalogEntry>();
+  const charactersById = new Map<number, CharacterCatalogEntry>();
   const weapons = new Map<string, WeaponCatalogEntry>();
+  const weaponsById = new Map<number, WeaponCatalogEntry>();
   const artifacts = new Map<string, ArtifactCatalogEntry>();
+  const artifactsById = new Map<number, ArtifactCatalogEntry>();
+  const artifactsByIcon = new Map<string, ArtifactCatalogEntry>();
   const materials = new Map<string, MaterialCatalogEntry>();
   const materialsById = new Map<number, MaterialCatalogEntry>();
 
@@ -155,7 +163,7 @@ function buildCatalogIndex(): CatalogIndex {
     if (!goodKey) continue;
 
     const iconFilename = enChar.images?.filename_icon ?? "";
-    characters.set(goodKey, {
+    const entry: CharacterCatalogEntry = {
       goodKey,
       nameEn: enChar.name,
       namePt: ptChar.name,
@@ -168,7 +176,11 @@ function buildCatalogIndex(): CatalogIndex {
       iconUrl: getYattaIconUrl(iconFilename),
       costsKeyEn: enChar.name,
       talentKeyEn: enChar.name,
-    });
+    };
+    characters.set(goodKey, entry);
+    if (typeof enChar.id === "number" && Number.isFinite(enChar.id)) {
+      charactersById.set(enChar.id, entry);
+    }
   }
 
   // Adiciona variantes canonicas GOOD do Viajante (TravelerAnemo .. TravelerCryo)
@@ -208,7 +220,7 @@ function buildCatalogIndex(): CatalogIndex {
     if (!goodKey) continue;
 
     const iconFilename = enWeapon.images?.filename_icon ?? "";
-    weapons.set(goodKey, {
+    const entry: WeaponCatalogEntry = {
       goodKey,
       nameEn: enWeapon.name,
       namePt: ptWeapon.name,
@@ -219,7 +231,11 @@ function buildCatalogIndex(): CatalogIndex {
       iconFilename,
       iconUrl: getYattaIconUrl(iconFilename),
       lookupNameEn: enWeapon.name,
-    });
+    };
+    weapons.set(goodKey, entry);
+    if (typeof enWeapon.id === "number" && Number.isFinite(enWeapon.id)) {
+      weaponsById.set(enWeapon.id, entry);
+    }
   }
 
   // 3. Conjuntos de Artefatos
@@ -250,7 +266,7 @@ function buildCatalogIndex(): CatalogIndex {
       slotIcons.sands ||
       slotIcons.goblet;
 
-    artifacts.set(goodKey, {
+    const entry: ArtifactCatalogEntry = {
       goodKey,
       nameEn: enArt.name,
       namePt: ptArt.name,
@@ -259,7 +275,16 @@ function buildCatalogIndex(): CatalogIndex {
       effect4Pc: ptArt.effect4Pc ?? "",
       slotIcons,
       iconUrl: getYattaIconUrl(primaryIcon),
-    });
+    };
+    artifacts.set(goodKey, entry);
+    if (typeof enArt.id === "number" && Number.isFinite(enArt.id)) {
+      artifactsById.set(enArt.id, entry);
+    }
+    for (const iconFile of Object.values(slotIcons)) {
+      if (iconFile) {
+        artifactsByIcon.set(iconFile, entry);
+      }
+    }
   }
 
   // 4. Materiais
@@ -298,7 +323,17 @@ function buildCatalogIndex(): CatalogIndex {
     }
   }
 
-  return { characters, weapons, artifacts, materials, materialsById };
+  return {
+    characters,
+    charactersById,
+    weapons,
+    weaponsById,
+    artifacts,
+    artifactsById,
+    artifactsByIcon,
+    materials,
+    materialsById,
+  };
 }
 
 export function getCatalogIndex(): CatalogIndex {
@@ -314,16 +349,47 @@ export function getCharacterCatalogEntry(
   return getCatalogIndex().characters.get(goodKey);
 }
 
+export function getCharacterByNumericId(
+  id: number
+): CharacterCatalogEntry | undefined {
+  return getCatalogIndex().charactersById.get(id);
+}
+
 export function getWeaponCatalogEntry(
   goodKey: string
 ): WeaponCatalogEntry | undefined {
   return getCatalogIndex().weapons.get(goodKey);
 }
 
+export function getWeaponByNumericId(
+  id: number
+): WeaponCatalogEntry | undefined {
+  return getCatalogIndex().weaponsById.get(id);
+}
+
 export function getArtifactCatalogEntry(
   goodKey: string
 ): ArtifactCatalogEntry | undefined {
   return getCatalogIndex().artifacts.get(goodKey);
+}
+
+export function getArtifactByNumericId(
+  id: number
+): ArtifactCatalogEntry | undefined {
+  return getCatalogIndex().artifactsById.get(id);
+}
+
+export function getArtifactByIconFilename(
+  icon?: string | null
+): ArtifactCatalogEntry | undefined {
+  if (!icon) return undefined;
+  const cleaned = icon
+    .trim()
+    .replace(/^\/+/, "")
+    .replace(/^reliquary\//i, "")
+    .replace(/\.png$/i, "");
+  if (!cleaned) return undefined;
+  return getCatalogIndex().artifactsByIcon.get(cleaned);
 }
 
 export function getMaterialCatalogEntry(
@@ -387,6 +453,8 @@ export interface CatalogSearchResult {
   rarity?: number;
   subtitle: string;
   iconUrl: string | null;
+  iconFilename?: string;
+  slotIcons?: ArtifactCatalogEntry["slotIcons"];
 }
 
 export function searchCatalog(
@@ -425,6 +493,7 @@ export function searchCatalog(
             rarity: c.rarity,
             subtitle: `${c.rarity}★ · ${c.elementPt} · ${c.weaponTextPt}`,
             iconUrl: c.iconUrl,
+            iconFilename: c.iconFilename || undefined,
           },
         });
       }
@@ -442,6 +511,7 @@ export function searchCatalog(
             rarity: w.rarity,
             subtitle: `${w.rarity}★ · ${w.weaponTextPt}${w.substatPt ? ` · ${w.substatPt}` : ""}`,
             iconUrl: w.iconUrl,
+            iconFilename: w.iconFilename || undefined,
           },
         });
       }
@@ -451,6 +521,12 @@ export function searchCatalog(
       const score = scoreItem(a.namePt, a.nameEn, a.goodKey);
       if (score > 0) {
         const maxRarity = Math.max(...a.rarityList);
+        const defaultIcon =
+          a.slotIcons.flower ||
+          a.slotIcons.circlet ||
+          a.slotIcons.plume ||
+          a.slotIcons.sands ||
+          a.slotIcons.goblet;
         results.push({
           score,
           item: {
@@ -460,6 +536,8 @@ export function searchCatalog(
             rarity: maxRarity,
             subtitle: `${a.rarityList.join("/")}★ · Conjunto de Artefatos`,
             iconUrl: a.iconUrl,
+            iconFilename: defaultIcon,
+            slotIcons: a.slotIcons,
           },
         });
       }
@@ -477,6 +555,7 @@ export function searchCatalog(
             rarity: m.rarity,
             subtitle: m.typeTextPt || m.category,
             iconUrl: m.iconUrl,
+            iconFilename: m.iconFilename || undefined,
           },
         });
       }

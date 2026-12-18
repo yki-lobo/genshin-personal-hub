@@ -1,6 +1,10 @@
 import "server-only";
 
-import type { EnkaApiResponse, EnkaAvatarInfo } from "@/lib/schemas/enka";
+import type {
+  EnkaApiResponse,
+  EnkaAvatarInfo,
+  EnkaEquipItem,
+} from "@/lib/schemas/enka";
 import {
   GoodArtifactSchema,
   GoodCharacterSchema,
@@ -11,8 +15,26 @@ import {
   type GoodCharacter,
   type GoodWeapon,
 } from "@/lib/schemas/good-firestore";
-import { minAscensionForLevel, toGoodKey } from "@/lib/shared/good-key";
+import {
+  minAscensionForLevel,
+  normalizeIconFilename,
+  toGoodKey,
+} from "@/lib/shared/good-key";
 import type { EnkaStoreData } from "./enka-store";
+import {
+  getArtifactByIconFilename,
+  getArtifactByNumericId,
+  getArtifactCatalogEntry,
+  getCharacterByNumericId,
+  getCharacterCatalogEntry,
+  getWeaponByNumericId,
+  getWeaponCatalogEntry,
+} from "./genshin-catalog";
+import {
+  fetchYattaAvatarById,
+  fetchYattaReliquaryById,
+  fetchYattaWeaponById,
+} from "./yatta-resolver";
 
 export const ENKA_EQUIP_TYPE_TO_SLOT: Record<string, ArtifactSlot> = {
   EQUIP_BRACER: "flower",
@@ -58,6 +80,19 @@ export interface EnkaHttpErrorInfo {
   code: string;
   httpStatus: number;
   message: string;
+}
+
+export interface EnkaFallbackCatalog {
+  characters: Map<number, { goodKey: string; icon?: string; elementEn?: string }>;
+  weapons: Map<number, { goodKey: string; icon?: string }>;
+  artifactsBySetId: Map<
+    number,
+    {
+      goodKey: string;
+      icon?: string;
+      slotIcons?: Partial<Record<ArtifactSlot, string>>;
+    }
+  >;
 }
 
 export function mapEnkaHttpError(
@@ -131,6 +166,139 @@ export function mapEnkaHttpError(
   }
 }
 
+export function extractArtifactSetId(equip: EnkaEquipItem): number | null {
+  if (typeof equip.flat?.setId === "number" && Number.isFinite(equip.flat.setId)) {
+    return equip.flat.setId;
+  }
+  const icon = normalizeIconFilename(equip.flat?.icon);
+  if (icon) {
+    const match = /^UI_RelicIcon_(\d+)_\d+$/i.exec(icon);
+    if (match?.[1]) {
+      return Number.parseInt(match[1], 10);
+    }
+  }
+  return null;
+}
+
+/**
+ * Pré-resolve via `genshin-db` (por ID/ícone) e Project Amber (`gi.yatta.moe`)
+ * quaisquer personagens novos (ex.: Anastasya 10000149), armas ou conjuntos de
+ * artefatos que ainda não constam no `characters.json` / `loc.json` da Enka.
+ */
+export async function resolveEnkaFallbacks(
+  payload: EnkaApiResponse,
+  store: EnkaStoreData
+): Promise<EnkaFallbackCatalog> {
+  const characters: EnkaFallbackCatalog["characters"] = new Map();
+  const weapons: EnkaFallbackCatalog["weapons"] = new Map();
+  const artifactsBySetId: EnkaFallbackCatalog["artifactsBySetId"] = new Map();
+
+  const missingAvatarIds = new Set<number>();
+  const missingWeaponIds = new Set<number>();
+  const missingRelicSetIds = new Set<number>();
+
+  for (const avatar of payload.avatarInfoList ?? []) {
+    const compositeKey = avatar.skillDepotId
+      ? `${avatar.avatarId}-${avatar.skillDepotId}`
+      : `${avatar.avatarId}`;
+    const charMeta =
+      store.characters[compositeKey] ?? store.characters[String(avatar.avatarId)];
+    const hash =
+      charMeta?.NameTextMapHash !== undefined
+        ? String(charMeta.NameTextMapHash)
+        : "";
+    const enName = hash ? store.loc.en?.[hash] : undefined;
+
+    if (!charMeta || !enName) {
+      const dbChar = getCharacterByNumericId(avatar.avatarId);
+      if (dbChar) {
+        characters.set(avatar.avatarId, {
+          goodKey: dbChar.goodKey,
+          icon: dbChar.iconFilename || undefined,
+          elementEn: dbChar.elementEn,
+        });
+      } else {
+        missingAvatarIds.add(avatar.avatarId);
+      }
+    }
+
+    for (const equip of avatar.equipList ?? []) {
+      const flat = equip.flat;
+      if (equip.weapon || flat?.itemType === "ITEM_WEAPON") {
+        const wHash =
+          flat?.nameTextMapHash !== undefined ? String(flat.nameTextMapHash) : "";
+        const enWeaponName = wHash ? store.loc.en?.[wHash] : undefined;
+        if (!enWeaponName || !toGoodKey(enWeaponName)) {
+          const dbWeapon = getWeaponByNumericId(equip.itemId);
+          if (dbWeapon) {
+            weapons.set(equip.itemId, {
+              goodKey: dbWeapon.goodKey,
+              icon: dbWeapon.iconFilename || undefined,
+            });
+          } else {
+            missingWeaponIds.add(equip.itemId);
+          }
+        }
+      } else if (equip.reliquary || flat?.itemType === "ITEM_RELIQUARY") {
+        const setHash =
+          flat?.setNameTextMapHash !== undefined
+            ? String(flat.setNameTextMapHash)
+            : "";
+        const enSetName = setHash ? store.loc.en?.[setHash] : undefined;
+        if (!enSetName || !toGoodKey(enSetName)) {
+          const setId = extractArtifactSetId(equip);
+          const dbArt =
+            getArtifactByIconFilename(flat?.icon) ??
+            (setId !== null ? getArtifactByNumericId(setId) : undefined);
+
+          if (dbArt && setId !== null) {
+            artifactsBySetId.set(setId, {
+              goodKey: dbArt.goodKey,
+              slotIcons: dbArt.slotIcons,
+            });
+          } else if (setId !== null) {
+            missingRelicSetIds.add(setId);
+          }
+        }
+      }
+    }
+  }
+
+  await Promise.all([
+    ...Array.from(missingAvatarIds).map(async (avatarId) => {
+      const meta = await fetchYattaAvatarById(avatarId);
+      if (meta) {
+        characters.set(avatarId, {
+          goodKey: meta.goodKey,
+          icon: meta.icon || undefined,
+          elementEn: meta.elementEn,
+        });
+      }
+    }),
+    ...Array.from(missingWeaponIds).map(async (itemId) => {
+      const meta = await fetchYattaWeaponById(itemId);
+      if (meta) {
+        weapons.set(itemId, {
+          goodKey: meta.goodKey,
+          icon: meta.icon || undefined,
+        });
+      }
+    }),
+    ...Array.from(missingRelicSetIds).map(async (setId) => {
+      const meta = await fetchYattaReliquaryById(setId);
+      if (meta) {
+        artifactsBySetId.set(setId, {
+          goodKey: meta.goodKey,
+          icon: meta.icon || undefined,
+          slotIcons: meta.slotIcons,
+        });
+      }
+    }),
+  ]);
+
+  return { characters, weapons, artifactsBySetId };
+}
+
 function readPropInt(
   propMap: EnkaAvatarInfo["propMap"],
   propId: string,
@@ -146,46 +314,75 @@ function readPropInt(
 
 export function resolveEnkaCharacterGoodKey(
   avatar: EnkaAvatarInfo,
-  store: EnkaStoreData
-): { key: string; warning?: string } {
+  store: EnkaStoreData,
+  fallbacks?: EnkaFallbackCatalog
+): { key: string; icon?: string; warning?: string } {
   const compositeKey = avatar.skillDepotId
     ? `${avatar.avatarId}-${avatar.skillDepotId}`
     : `${avatar.avatarId}`;
   const charMeta =
     store.characters[compositeKey] ?? store.characters[String(avatar.avatarId)];
 
-  if (!charMeta) {
+  const deriveIconFromSide = (sideName?: string) =>
+    sideName ? normalizeIconFilename(sideName.replace("_Side_", "_")) ?? undefined : undefined;
+
+  if (charMeta) {
+    const hash =
+      charMeta.NameTextMapHash !== undefined
+        ? String(charMeta.NameTextMapHash)
+        : "";
+    const enName = hash ? store.loc.en?.[hash] : undefined;
+
+    if (
+      avatar.avatarId === 10000005 ||
+      avatar.avatarId === 10000007 ||
+      enName === "Traveler"
+    ) {
+      const suffix =
+        (charMeta.Element && ENKA_ELEMENT_TO_TRAVELER_SUFFIX[charMeta.Element]) ||
+        "Anemo";
+      const travelerKey = `Traveler${suffix}`;
+      const catalogIcon = getCharacterCatalogEntry(travelerKey)?.iconFilename;
+      return {
+        key: travelerKey,
+        icon: catalogIcon || deriveIconFromSide(charMeta.SideIconName),
+      };
+    }
+
+    if (enName) {
+      const goodKey = toGoodKey(enName);
+      if (goodKey) {
+        const catalogIcon = getCharacterCatalogEntry(goodKey)?.iconFilename;
+        return {
+          key: goodKey,
+          icon: catalogIcon || deriveIconFromSide(charMeta.SideIconName),
+        };
+      }
+    }
+  }
+
+  const fallbackChar = fallbacks?.characters.get(avatar.avatarId);
+  if (fallbackChar) {
     return {
-      key: `Avatar${avatar.avatarId}`,
-      warning: `Personagem ID ${avatar.avatarId} ainda não consta no characters.json da Enka.`,
+      key: fallbackChar.goodKey,
+      icon: fallbackChar.icon || deriveIconFromSide(charMeta?.SideIconName),
     };
   }
 
-  const hash =
-    charMeta.NameTextMapHash !== undefined
-      ? String(charMeta.NameTextMapHash)
-      : "";
-  const enName = hash ? store.loc.en?.[hash] : undefined;
-
-  if (
-    avatar.avatarId === 10000005 ||
-    avatar.avatarId === 10000007 ||
-    enName === "Traveler"
-  ) {
-    const suffix =
-      (charMeta.Element && ENKA_ELEMENT_TO_TRAVELER_SUFFIX[charMeta.Element]) ||
-      "Anemo";
-    return { key: `Traveler${suffix}` };
-  }
-
-  if (enName) {
-    const goodKey = toGoodKey(enName);
-    if (goodKey) return { key: goodKey };
+  const dbChar = getCharacterByNumericId(avatar.avatarId);
+  if (dbChar) {
+    return {
+      key: dbChar.goodKey,
+      icon: dbChar.iconFilename || deriveIconFromSide(charMeta?.SideIconName),
+    };
   }
 
   return {
     key: `Avatar${avatar.avatarId}`,
-    warning: `Nome localizado não encontrado no loc.json para avatar ${avatar.avatarId}.`,
+    icon: deriveIconFromSide(charMeta?.SideIconName),
+    warning: !charMeta
+      ? `Personagem ID ${avatar.avatarId} não consta no characters.json da Enka nem na API fallback.`
+      : `Nome localizado não encontrado no loc.json para avatar ${avatar.avatarId}.`,
   };
 }
 
@@ -199,7 +396,8 @@ export interface TranslatedEnkaData {
 export function translateEnkaShowcase(
   payload: EnkaApiResponse,
   store: EnkaStoreData,
-  now = Date.now()
+  now = Date.now(),
+  fallbacks?: EnkaFallbackCatalog
 ): TranslatedEnkaData {
   const characters: GoodCharacter[] = [];
   const weapons: Array<GoodWeapon & { enkaFingerPrint: string }> = [];
@@ -207,7 +405,11 @@ export function translateEnkaShowcase(
   const warnings: string[] = [];
 
   for (const avatar of payload.avatarInfoList ?? []) {
-    const { key: charKey, warning } = resolveEnkaCharacterGoodKey(avatar, store);
+    const {
+      key: charKey,
+      icon: charIcon,
+      warning,
+    } = resolveEnkaCharacterGoodKey(avatar, store, fallbacks);
     if (warning) warnings.push(warning);
 
     const compositeKey = avatar.skillDepotId
@@ -243,7 +445,9 @@ export function translateEnkaShowcase(
     const skillId = skillOrder[1];
     const burstId = skillOrder[2];
 
-    const fallbackSkills = Object.values(skillMap);
+    const fallbackSkills = Object.entries(skillMap)
+      .sort(([a], [b]) => Number(a) - Number(b))
+      .map(([, val]) => val);
     const talent = {
       auto: clampTalent(
         autoId !== undefined ? skillMap[String(autoId)] : fallbackSkills[0]
@@ -262,6 +466,7 @@ export function translateEnkaShowcase(
       ascension,
       constellation,
       talent,
+      ...(charIcon ? { icon: charIcon } : {}),
       source: "enka",
       updatedAt: now,
     });
@@ -279,13 +484,30 @@ export function translateEnkaShowcase(
       if (equip.weapon || flat?.itemType === "ITEM_WEAPON") {
         const wData = equip.weapon;
         if (!wData) continue;
+
         const hash =
           flat?.nameTextMapHash !== undefined ? String(flat.nameTextMapHash) : "";
         const enWeaponName = hash ? store.loc.en?.[hash] : undefined;
-        const weaponKey = enWeaponName ? toGoodKey(enWeaponName) : "";
+        let weaponKey = enWeaponName ? toGoodKey(enWeaponName) : "";
+        let fallbackWeaponIcon: string | undefined;
+
+        if (!weaponKey) {
+          const dbWeapon = getWeaponByNumericId(equip.itemId);
+          if (dbWeapon) {
+            weaponKey = dbWeapon.goodKey;
+            fallbackWeaponIcon = dbWeapon.iconFilename || undefined;
+          } else {
+            const yattaWeapon = fallbacks?.weapons.get(equip.itemId);
+            if (yattaWeapon) {
+              weaponKey = yattaWeapon.goodKey;
+              fallbackWeaponIcon = yattaWeapon.icon;
+            }
+          }
+        }
+
         if (!weaponKey) {
           warnings.push(
-            `Arma ID ${equip.itemId} de ${charKey} sem nome em loc.json; atualize o cache ou edite manualmente.`
+            `Arma ID ${equip.itemId} de ${charKey} sem nome em loc.json, genshin-db ou Yatta; ignorada.`
           );
           continue;
         }
@@ -299,6 +521,13 @@ export function translateEnkaShowcase(
         const refinement = Math.max(1, Math.min(5, 1 + affixVal));
         const fingerPrint = `enka_w_${charKey}_${weaponKey}`;
 
+        const rawFlatIcon = normalizeIconFilename(flat?.icon) ?? undefined;
+        const resolvedIcon =
+          rawFlatIcon ||
+          getWeaponCatalogEntry(weaponKey)?.iconFilename ||
+          fallbackWeaponIcon ||
+          undefined;
+
         const parsedWeapon = GoodWeaponSchema.safeParse({
           id: `${fingerPrint}_${now}`,
           key: weaponKey,
@@ -307,6 +536,7 @@ export function translateEnkaShowcase(
           refinement,
           location: charKey,
           lock: false,
+          ...(resolvedIcon ? { icon: resolvedIcon } : {}),
           source: "enka",
           updatedAt: now,
         });
@@ -315,27 +545,46 @@ export function translateEnkaShowcase(
         }
       } else if (equip.reliquary || flat?.itemType === "ITEM_RELIQUARY") {
         const rData = equip.reliquary;
-        if (!rData || !flat) continue;
+        if (!flat) continue;
 
         const slotKey = ENKA_EQUIP_TYPE_TO_SLOT[flat.equipType ?? ""];
         const mainStatKey =
           ENKA_PROP_TO_GOOD_STAT[flat.reliquaryMainstat?.mainPropId ?? ""];
+
+        // Só ignora se realmente faltar slotKey ou mainStatKey
+        if (!slotKey || !mainStatKey) {
+          warnings.push(
+            `Artefato ID ${equip.itemId} de ${charKey} sem slot ou atributo principal válidos ignorado.`
+          );
+          continue;
+        }
+
         const setHash =
           flat.setNameTextMapHash !== undefined
             ? String(flat.setNameTextMapHash)
             : "";
         const enSetName = setHash ? store.loc.en?.[setHash] : undefined;
-        const setKey = enSetName ? toGoodKey(enSetName) : "";
+        let setKey = enSetName ? toGoodKey(enSetName) : "";
 
-        if (!slotKey || !mainStatKey || !setKey) {
-          warnings.push(
-            `Artefato ID ${equip.itemId} de ${charKey} com metadados incompletos ignorado.`
-          );
-          continue;
+        const setId = extractArtifactSetId(equip);
+        const dbArtByIcon = getArtifactByIconFilename(flat.icon);
+        const dbArtById =
+          setId !== null ? getArtifactByNumericId(setId) : undefined;
+        const yattaArt =
+          setId !== null ? fallbacks?.artifactsBySetId.get(setId) : undefined;
+
+        if (!setKey) {
+          setKey =
+            dbArtByIcon?.goodKey ??
+            dbArtById?.goodKey ??
+            yattaArt?.goodKey ??
+            (setId !== null ? `ArtifactSet${setId}` : `Artifact${equip.itemId}`);
         }
 
         const rarity = Math.max(1, Math.min(5, flat.rankLevel ?? 5));
-        const rawLevel = Math.max(0, Math.min(20, rData.level - 1));
+        const rawLevel = rData
+          ? Math.max(0, Math.min(20, rData.level >= 1 ? rData.level - 1 : 0))
+          : 0;
         const maxLvlByRarity: Record<number, number> = {
           1: 4,
           2: 4,
@@ -345,6 +594,7 @@ export function translateEnkaShowcase(
         };
         const levelArt = Math.min(rawLevel, maxLvlByRarity[rarity] ?? 20);
 
+        // Nunca descarta artefato por substats ausente ou vazio (comum em +0 ou 3★/4★)
         const substats = (flat.reliquarySubstats ?? [])
           .map((s) => {
             const k = ENKA_PROP_TO_GOOD_STAT[s.appendPropId];
@@ -353,6 +603,16 @@ export function translateEnkaShowcase(
           })
           .filter((s): s is { key: ArtifactStatKey; value: number } => Boolean(s))
           .slice(0, 4);
+
+        const rawFlatIcon = normalizeIconFilename(flat.icon) ?? undefined;
+        const resolvedIcon =
+          rawFlatIcon ||
+          getArtifactCatalogEntry(setKey)?.slotIcons[slotKey] ||
+          dbArtByIcon?.slotIcons[slotKey] ||
+          dbArtById?.slotIcons[slotKey] ||
+          yattaArt?.slotIcons?.[slotKey] ||
+          yattaArt?.icon ||
+          undefined;
 
         const fingerPrint = `enka_a_${charKey}_${slotKey}_${setKey}_${mainStatKey}`;
         const parsedArt = GoodArtifactSchema.safeParse({
@@ -365,12 +625,17 @@ export function translateEnkaShowcase(
           location: charKey,
           lock: false,
           substats,
+          ...(resolvedIcon ? { icon: resolvedIcon } : {}),
           source: "enka",
           updatedAt: now,
         });
 
         if (parsedArt.success) {
           artifacts.push({ ...parsedArt.data, enkaFingerPrint: fingerPrint });
+        } else {
+          warnings.push(
+            `Artefato ID ${equip.itemId} de ${charKey} rejeitado na validação: ${parsedArt.error.issues[0]?.message ?? "inválido"}`
+          );
         }
       }
     }
@@ -409,12 +674,17 @@ export function mergeEnkaIntoAccount(
   const addedCharacters: string[] = [];
 
   for (const char of translated.characters) {
-    if (nextCharacters[char.key]) {
+    const existingChar = nextCharacters[char.key];
+    if (existingChar) {
       updatedCharacters.push(char.key);
     } else {
       addedCharacters.push(char.key);
     }
-    nextCharacters[char.key] = char;
+    const mergedIcon = char.icon ?? existingChar?.icon;
+    nextCharacters[char.key] = {
+      ...char,
+      ...(mergedIcon ? { icon: mergedIcon } : {}),
+    };
   }
 
   // Merge armas dos personagens da vitrine
@@ -443,10 +713,13 @@ export function mergeEnkaIntoAccount(
     const { enkaFingerPrint, ...cleanWeapon } = incoming;
     void enkaFingerPrint;
     const targetId = matchedId ?? cleanWeapon.id;
+    const existingWeapon = matchedId ? nextWeapons[matchedId] : undefined;
+    const mergedIcon = cleanWeapon.icon ?? existingWeapon?.icon;
     nextWeapons[targetId] = {
       ...cleanWeapon,
       id: targetId,
-      lock: matchedId ? nextWeapons[matchedId]?.lock ?? false : cleanWeapon.lock,
+      ...(mergedIcon ? { icon: mergedIcon } : {}),
+      lock: existingWeapon?.lock ?? cleanWeapon.lock,
     };
     syncedWeaponsCount += 1;
   }
@@ -484,15 +757,16 @@ export function mergeEnkaIntoAccount(
     const { enkaFingerPrint, ...cleanArt } = incoming;
     void enkaFingerPrint;
     const targetId = matchedId ?? cleanArt.id;
+    const existingArt = matchedId ? nextArtifacts[matchedId] : undefined;
+    const mergedIcon = cleanArt.icon ?? existingArt?.icon;
     nextArtifacts[targetId] = {
       ...cleanArt,
       id: targetId,
-      lock: matchedId ? nextArtifacts[matchedId]?.lock ?? false : cleanArt.lock,
-      favorite: matchedId ? nextArtifacts[matchedId]?.favorite : undefined,
-      discard: matchedId ? nextArtifacts[matchedId]?.discard : undefined,
-      elixirCrafted: matchedId
-        ? nextArtifacts[matchedId]?.elixirCrafted
-        : undefined,
+      ...(mergedIcon ? { icon: mergedIcon } : {}),
+      lock: existingArt?.lock ?? cleanArt.lock,
+      favorite: existingArt?.favorite,
+      discard: existingArt?.discard,
+      elixirCrafted: existingArt?.elixirCrafted,
     };
     syncedArtifactsCount += 1;
   }

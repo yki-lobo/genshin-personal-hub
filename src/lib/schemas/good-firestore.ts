@@ -74,6 +74,7 @@ const GoodCharacterBaseSchema = z.object({
     burst: z.number().int().min(1).max(15),
   }),
   // Metadados internos do app (removidos na exportação GOOD pura)
+  icon: z.string().min(1).optional(),
   source: DataSourceSchema.optional(),
   updatedAt: z.number().int().optional(),
 });
@@ -106,7 +107,8 @@ const GoodWeaponBaseSchema = z.object({
   refinement: z.number().int().min(1).max(5),
   location: z.string().default(""), // "" se estiver na mochila, ou key do personagem portador
   lock: z.boolean().default(false),
-  // Metadados internos do app
+  // Metadados internos do app (removidos na exportação GOOD pura)
+  icon: z.string().min(1).optional(),
   source: DataSourceSchema.optional(),
   updatedAt: z.number().int().optional(),
 });
@@ -151,7 +153,8 @@ const GoodArtifactBaseSchema = z.object({
   favorite: z.boolean().optional(),
   discard: z.boolean().optional(),
   elixirCrafted: z.boolean().optional(),
-  // Metadados internos do app
+  // Metadados internos do app (removidos na exportação GOOD pura)
+  icon: z.string().min(1).optional(),
   source: DataSourceSchema.optional(),
   updatedAt: z.number().int().optional(),
 });
@@ -219,15 +222,18 @@ export const GoodExportFullSchema = z.object({
   source: z.string().default("GenshinPersonalHub"),
   characters: z
     .array(
-      GoodCharacterBaseSchema.omit({ source: true, updatedAt: true }).superRefine(
-        refineGoodCharacter
-      )
+      GoodCharacterBaseSchema.omit({
+        icon: true,
+        source: true,
+        updatedAt: true,
+      }).superRefine(refineGoodCharacter)
     )
     .optional(),
   weapons: z
     .array(
       GoodWeaponBaseSchema.omit({
         id: true,
+        icon: true,
         source: true,
         updatedAt: true,
       }).superRefine(refineGoodWeapon)
@@ -237,6 +243,7 @@ export const GoodExportFullSchema = z.object({
     .array(
       GoodArtifactBaseSchema.omit({
         id: true,
+        icon: true,
         source: true,
         updatedAt: true,
       }).superRefine(refineGoodArtifact)

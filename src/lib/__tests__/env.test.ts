@@ -6,8 +6,16 @@ describe("env model routing guardrails", () => {
   const originalCoach = process.env.GEMINI_COACH_MODEL;
 
   afterEach(() => {
-    process.env.GEMINI_EXTRACTION_MODEL = originalExtraction;
-    process.env.GEMINI_COACH_MODEL = originalCoach;
+    if (originalExtraction === undefined) {
+      delete process.env.GEMINI_EXTRACTION_MODEL;
+    } else {
+      process.env.GEMINI_EXTRACTION_MODEL = originalExtraction;
+    }
+    if (originalCoach === undefined) {
+      delete process.env.GEMINI_COACH_MODEL;
+    } else {
+      process.env.GEMINI_COACH_MODEL = originalCoach;
+    }
   });
 
   it("usa modelos padrão recomendados quando não sobrescritos", () => {

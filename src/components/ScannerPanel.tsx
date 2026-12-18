@@ -558,7 +558,12 @@ export function ScannerPanel({
                 Revisão Obrigatória Human-in-the-Loop (HITL)
               </h3>
               <p className="text-xs text-slate-400">
-                Modelo: <code>{draft.modelUsed}</code> · Confiança:{" "}
+                Modelo:{" "}
+                <code>
+                  {draft.modelUsed}
+                  {draft.fallbackUsed ? " (fallback)" : ""}
+                </code>
+                {draft.retried ? " · retry automático" : ""} · Confiança:{" "}
                 <strong className="uppercase">{draft.confidence}</strong> ·{" "}
                 {selectedCount} item(ns) marcado(s) para salvar.
               </p>
